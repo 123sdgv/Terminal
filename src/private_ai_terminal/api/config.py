@@ -6,6 +6,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from private_ai_terminal import __version__
+
 from pydantic import Field, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -26,7 +28,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "私人 AI 终端"
-    app_version: str = "0.1.0"
+    app_version: str = __version__
     app_env: EnvironmentName = "development"
     debug: bool = False
     host: str = "127.0.0.1"

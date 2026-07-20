@@ -4,6 +4,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from private_ai_terminal import __version__
+
 from private_ai_terminal.api.app import create_app
 from private_ai_terminal.api.config import Settings
 from private_ai_terminal.services.database_service import DatabaseService
@@ -20,6 +22,7 @@ def test_health_reports_database_not_initialized_before_upgrade(tmp_path: Path) 
     response = client.get("/health")
 
     assert response.status_code == 200
+    assert response.json()["service"]["version"] == __version__
     database = response.json()["components"]["database"]
     assert database["database_schema"] == "not_initialized"
     assert database["is_latest"] is False
