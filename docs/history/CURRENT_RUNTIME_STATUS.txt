@@ -1,0 +1,7 @@
+Private AI Terminal v3.12 M30 runtime status
+latest_schema=20260629_0022_m29_mcp_compat
+static_check=passed
+format_check=passed
+pytest_batches=191 passed, 1 warning, 112 subtests passed
+unittest=20 tests OK
+m29_mcp=deferred_for_compatibility_first_design

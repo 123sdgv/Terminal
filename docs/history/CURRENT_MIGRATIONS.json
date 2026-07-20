@@ -1,0 +1,94 @@
+{
+  "latest": "20260629_0022_m29_mcp_compat",
+  "count": 22,
+  "migrations": [
+    {
+      "version": "20260625_0001_m02_base_persistence",
+      "name": "M02 base persistence tables"
+    },
+    {
+      "version": "20260625_0002_m03_space_tree_settings_prompts",
+      "name": "M03 space tree settings prompt APIs"
+    },
+    {
+      "version": "20260625_0003_m04_model_instances_core_ai_identities",
+      "name": "M04 model instances and Core AI identity bindings"
+    },
+    {
+      "version": "20260625_0004_m05_provider_gateway_api_keys",
+      "name": "M05 API Key references and Provider gateway"
+    },
+    {
+      "version": "20260625_0005_m06_conversations_messages_versions_branches",
+      "name": "M06 conversations messages versions and branches"
+    },
+    {
+      "version": "20260625_0006_m07_audit_policy_pending_changes",
+      "name": "M07 audit logs policy decisions and pending changes"
+    },
+    {
+      "version": "20260625_0007_m08_core_ai_invocation_isolation",
+      "name": "M08 core AI invocation lifecycle and mainline isolation"
+    },
+    {
+      "version": "20260625_0008_m09_context_builder_records",
+      "name": "M09 context builder immutable records"
+    },
+    {
+      "version": "20260625_0009_m11_space_object_memory_cards",
+      "name": "M11 Space Object memory cards and links"
+    },
+    {
+      "version": "20260626_0010_m12_public_core_memory",
+      "name": "M12 Public Core long-term memory chunks and embedding metadata"
+    },
+    {
+      "version": "20260626_0011_m13_private_notebooks",
+      "name": "M13 Core AI private notebooks"
+    },
+    {
+      "version": "20260626_0012_m14_reference_bridges",
+      "name": "M14 Reference Bridge authorization snapshots"
+    },
+    {
+      "version": "20260626_0013_m15_external_api_scopes",
+      "name": "M15 room-level external API scopes and output isolation"
+    },
+    {
+      "version": "20260626_0014_m16_compression_workers",
+      "name": "M16 compression workers and safe downgrade records"
+    },
+    {
+      "version": "20260626_0015_m20_backup_import_export",
+      "name": "M20 backup import export and restore records"
+    },
+    {
+      "version": "20260629_0016_m23_provider_role_registry",
+      "name": "M23 provider registry and model role slots"
+    },
+    {
+      "version": "20260629_0017_m25_projects_files_canvas",
+      "name": "M25 Project file registry and Canvas state"
+    },
+    {
+      "version": "20260629_0018_m26_python_sandbox",
+      "name": "M26 Python sandbox jobs and generated file metadata"
+    },
+    {
+      "version": "20260629_0019_m27_search_evidence",
+      "name": "M27 search configuration runs and evidence packs"
+    },
+    {
+      "version": "20260629_0020_m28_media_voice",
+      "name": "M28 image and voice task registry"
+    },
+    {
+      "version": "20260629_0021_m30_alive_memory",
+      "name": "M30 minimal alive memory primitives"
+    },
+    {
+      "version": "20260629_0022_m29_mcp_compat",
+      "name": "M29 MCP compatibility registry and invocation records"
+    }
+  ]
+}

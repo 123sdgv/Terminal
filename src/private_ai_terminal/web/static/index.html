@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Private AI Terminal</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#message-input">跳到输入框</a>
+    <div id="app" class="app-shell" data-loading="true" data-frontend-version="rewrite-stage2">
+      <aside id="sidebar" class="sidebar" aria-label="左侧导航">
+        <div class="sidebar-head">
+          <button id="sidebar-toggle" class="icon-button" type="button" data-action="sidebar-toggle" aria-label="折叠侧栏" title="折叠侧栏" data-icon="panel-left"></button>
+        </div>
+
+        <nav class="main-nav" aria-label="主功能">
+          <button class="nav-button is-active" type="button" data-action="new-chat" data-icon="pen-line"><span>新聊天</span></button>
+          <button class="nav-button" type="button" data-action="search-chat" data-icon="search"><span>搜索聊天</span></button>
+          <button class="nav-button" type="button" data-action="open-settings" data-icon="settings"><span>设置</span></button>
+          <button class="nav-button" type="button" data-action="open-mcp" data-icon="code"><span>MCP</span></button>
+        </nav>
+
+        <section class="sidebar-section" aria-labelledby="projects-heading">
+          <div class="sidebar-label-row">
+            <span id="projects-heading">项目</span>
+            <button class="tiny-icon-button" type="button" data-action="create-project" data-icon="plus" aria-label="新建项目"></button>
+          </div>
+          <div id="project-list" class="sidebar-list" aria-live="polite"></div>
+        </section>
+
+        <section class="sidebar-section" aria-labelledby="pinned-heading">
+          <div class="sidebar-label-row"><span id="pinned-heading">置顶</span></div>
+          <div id="pinned-list" class="sidebar-list" aria-live="polite"></div>
+        </section>
+
+        <section class="sidebar-section recent-section" aria-labelledby="recent-heading">
+          <div class="sidebar-label-row"><span id="recent-heading">最近聊天</span></div>
+          <div id="recent-list" class="sidebar-list" aria-live="polite"></div>
+        </section>
+      </aside>
+
+      <main class="main-workspace">
+        <header class="topbar">
+          <div class="model-picker-wrap">
+            <button id="model-picker-button" class="model-picker" type="button" aria-haspopup="listbox" aria-expanded="false">
+              <span id="active-model-label">未配置模型</span>
+              <span data-icon="chevron-down" class="inline-icon"></span>
+            </button>
+            <div id="model-menu" class="dropdown-menu model-menu" role="listbox" hidden></div>
+          </div>
+          <div class="topbar-actions">
+            <button class="icon-button" type="button" data-action="open-bridge" data-icon="link" aria-label="连接桥" title="连接桥"></button>
+            <button class="icon-button" type="button" data-action="open-notebook" data-icon="notebook" aria-label="Notebook" title="Notebook"></button>
+            <button id="canvas-toggle-button" class="icon-button" type="button" data-action="open-canvas" data-icon="check" aria-label="Canvas" title="Canvas"></button>
+          </div>
+        </header>
+
+        <section id="workspace-content" class="workspace-content" aria-live="polite">
+          <section id="chat-view" class="chat-view">
+            <div id="empty-chat" class="empty-chat">
+              <h1>新的对话</h1>
+              <p>从这里开始。</p>
+            </div>
+            <div id="message-list" class="message-list" aria-live="polite"></div>
+          </section>
+
+          <section id="project-view" class="project-view" hidden>
+            <div class="project-title-row">
+              <h1 id="project-title">项目</h1>
+              <button class="icon-button" type="button" data-action="project-menu" data-icon="more-horizontal" aria-label="项目菜单"></button>
+            </div>
+            <div class="project-prompt-row">
+              <button class="round-plus" type="button" data-action="project-add" aria-label="添加项目内容" data-icon="plus"></button>
+              <span id="project-description">在这个项目中提问</span>
+            </div>
+            <div class="project-tabs" role="tablist">
+              <button class="project-tab is-active" type="button" data-project-tab="chat">聊天</button>
+              <button class="project-tab" type="button" data-project-tab="sources">数据源</button>
+            </div>
+            <div id="project-chat-panel" class="project-panel">
+              <div id="project-conversation-list" class="project-conversation-list"></div>
+            </div>
+            <div id="project-source-panel" class="project-panel" hidden>
+              <div id="project-file-list" class="data-list"></div>
+            </div>
+          </section>
+        </section>
+
+        <form id="chat-form" class="composer" autocomplete="off">
+          <button class="round-plus" type="button" data-action="open-tools" aria-label="添加附件或工具" data-icon="plus"></button>
+          <textarea id="message-input" rows="1" placeholder="有问题尽管问" aria-label="输入消息"></textarea>
+          <button class="icon-button composer-mic" type="button" data-action="voice" data-icon="mic" aria-label="语音输入"></button>
+          <button id="send-button" class="send-button" type="submit" aria-label="发送" data-icon="audio-lines"></button>
+        </form>
+      </main>
+
+      <aside id="right-drawer" class="right-drawer" aria-label="右侧工作区" hidden>
+        <div class="drawer-head">
+          <div>
+            <p id="drawer-kicker" class="drawer-kicker">Workspace</p>
+            <h2 id="drawer-title">Canvas</h2>
+          </div>
+          <button class="icon-button" type="button" data-action="close-drawer" data-icon="x" aria-label="关闭"></button>
+        </div>
+        <div id="drawer-body" class="drawer-body"></div>
+      </aside>
+    </div>
+
+    <div id="backdrop" class="backdrop" hidden></div>
+
+    <section id="settings-modal" class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+      <header class="modal-head">
+        <h2 id="settings-title">设置</h2>
+        <button class="icon-button" type="button" data-action="close-modal" data-icon="x" aria-label="关闭"></button>
+      </header>
+      <div class="settings-layout">
+        <nav id="settings-nav" class="settings-nav" aria-label="设置栏目">
+          <button class="settings-nav-button is-active" type="button" data-settings-tab="general" data-icon="sliders">常规</button>
+          <button class="settings-nav-button" type="button" data-settings-tab="worldbook" data-icon="book-open">世界书</button>
+          <button class="settings-nav-button" type="button" data-settings-tab="providers" data-icon="flask">供应商</button>
+          <button class="settings-nav-button" type="button" data-settings-tab="rooms" data-icon="archive">room</button>
+          <button class="settings-nav-button" type="button" data-settings-tab="public-memory" data-icon="clock">公共记忆</button>
+          <button class="settings-nav-button" type="button" data-settings-tab="data" data-icon="database">数据管理</button>
+          <button class="settings-nav-button" type="button" data-settings-tab="logs" data-icon="list">日志</button>
+          <button class="settings-nav-button" type="button" data-settings-tab="backup" data-icon="download">备份</button>
+        </nav>
+        <div id="settings-content" class="settings-content"></div>
+      </div>
+    </section>
+
+    <section id="api-modal" class="modal api-modal" role="dialog" aria-modal="true" aria-labelledby="api-title" hidden>
+      <header class="modal-head">
+        <h2 id="api-title">主 API 配置</h2>
+        <button class="icon-button" type="button" data-action="close-modal" data-icon="x" aria-label="关闭"></button>
+      </header>
+      <form id="api-config-form" class="api-form">
+        <section class="form-card">
+          <h3>接口</h3>
+          <label>供应商
+            <select id="api-provider-name">
+              <option value="openai_compatible">OpenAI Compatible</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="ollama">Ollama</option>
+            </select>
+          </label>
+          <label>Base URL
+            <input id="api-base-url" type="url" placeholder="https://api.example.com/v1" />
+          </label>
+          <label>API Key
+            <input id="api-key" type="password" placeholder="sk-..." autocomplete="new-password" />
+          </label>
+          <div class="button-row">
+            <button id="fetch-models-button" class="soft-button" type="button">拉取模型</button>
+            <button id="test-connection-button" class="soft-button" type="button">测试连接</button>
+          </div>
+        </section>
+        <section class="form-card">
+          <h3>模型选择</h3>
+          <p class="muted-text">左侧模型 ID 不可编辑；右侧显示名称可编辑。只保留勾选模型进入模型列表。</p>
+          <div id="provider-model-list" class="provider-model-list">
+            <div class="dashed-empty">尚未选择模型。请先点击“拉取模型”。</div>
+          </div>
+        </section>
+        <footer class="modal-footer">
+          <button class="soft-button" type="button" data-action="close-modal">取消</button>
+          <button class="primary-button" type="submit">保存配置</button>
+        </footer>
+      </form>
+    </section>
+
+    <section id="context-modal" class="modal context-modal" role="dialog" aria-modal="true" aria-labelledby="context-title" hidden>
+      <header class="modal-head">
+        <h2 id="context-title">CTX</h2>
+        <button class="icon-button" type="button" data-action="close-modal" data-icon="x" aria-label="关闭"></button>
+      </header>
+      <div id="context-modal-body" class="context-modal-body"></div>
+    </section>
+
+    <section id="form-modal" class="modal compact-modal" role="dialog" aria-modal="true" aria-labelledby="form-modal-title" hidden>
+      <header class="modal-head">
+        <h2 id="form-modal-title">编辑</h2>
+        <button class="icon-button" type="button" data-action="close-modal" data-icon="x" aria-label="关闭"></button>
+      </header>
+      <form id="dynamic-form" class="dynamic-form"></form>
+    </section>
+
+
+    <aside id="bulk-panel" class="bulk-panel" aria-label="批量操作" hidden>
+      <div class="bulk-panel-head"><span data-icon="list"></span><strong id="bulk-count">已选 0/0</strong></div>
+      <button class="soft-button" type="button" data-action="bulk-copy">复制</button>
+      <button class="primary-button" type="button" data-action="bulk-select-all">选中</button>
+      <button class="danger-button" type="button" data-action="bulk-delete">删除</button>
+      <button class="soft-button" type="button" data-action="bulk-cancel">取消</button>
+    </aside>
+
+    <div id="context-menu" class="context-menu" role="menu" hidden></div>
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+    <div id="tool-panel" class="tool-popover" hidden>
+      <button type="button" data-tool="search" data-icon="search">搜索</button>
+      <button type="button" data-tool="voice" data-icon="mic">语音</button>
+      <button type="button" data-tool="image" data-icon="image">生图</button>
+      <button type="button" data-tool="sandbox" data-icon="code">沙盒</button>
+      <button type="button" data-tool="upload-file" data-icon="paperclip">上传文件</button>
+      <button type="button" data-tool="upload-image" data-icon="image-plus">上传图片</button>
+    </div>
+
+    <!-- Compatibility markers retained: M06 聊天记录 Project 工具 right-files right-sandbox right-changes project-count project-file-count canvas-state-count canvas-tab-count right-models provider-group-count model-role-slot-count model-role-assignment-count right-switch model-switch-summary-list python-sandbox-job-count python-sandbox-file-count python-sandbox-job-list search-config-count search-run-count search-evidence-count search-run-list media-asset-count media-task-count media-config-count media-task-list mcp-server-count -->
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>

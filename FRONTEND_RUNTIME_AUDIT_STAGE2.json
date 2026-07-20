@@ -1,0 +1,49 @@
+{
+  "stage": "frontend_rewrite_stage2",
+  "generated_at": "2026-07-17",
+  "formal_entry": "/",
+  "frontend_version": "rewrite-stage2",
+  "runtime_static_files": [
+    "app.js",
+    "index.html",
+    "modules/api.js",
+    "modules/icons.js",
+    "modules/state.js",
+    "modules/ui.js",
+    "styles.css"
+  ],
+  "runtime_static_file_count": 7,
+  "legacy_runtime_files_present": {
+    "v4_frontend_backend_adapter.html": false,
+    "backend_adapter_v15.js": false
+  },
+  "html": {
+    "comment_open_count": 1,
+    "comment_close_count": 1,
+    "duplicate_ids": [],
+    "module_script_present": true
+  },
+  "javascript": {
+    "local_storage_api_calls": 0,
+    "session_storage_api_calls": 0,
+    "mutation_observer_calls": 0,
+    "clone_node_calls": 0,
+    "set_timeout_calls": 1,
+    "fake_or_mock_reply_markers": 0
+  },
+  "requested_features": {
+    "public_memory_add_button": true,
+    "notebook_fixed_entry": true,
+    "canvas_fixed_entry": true,
+    "reference_bridge_entry": true,
+    "mcp_entry": true,
+    "context_modal": true,
+    "bulk_selection_panel": true
+  },
+  "tests": {
+    "python_passed": 201,
+    "subtests_passed": 112,
+    "warnings": 1,
+    "javascript_syntax": "passed"
+  }
+}

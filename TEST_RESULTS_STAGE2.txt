@@ -1,0 +1,24 @@
+私人 AI 终端前端重写 Stage 2 测试结果
+日期：2026-07-17
+
+JavaScript 语法检查：
+- app.js：通过
+- modules/api.js：通过
+- modules/icons.js：通过
+- modules/state.js：通过
+- modules/ui.js：通过
+
+HTML 静态审计：
+- 模块脚本有效加载：通过
+- HTML 注释成对：通过
+- 重复 DOM id：0
+- 旧 v15 runtime 静态文件：0
+
+Python/API 全量测试（拆分运行，覆盖全部 33 个测试文件）：
+- 第一组：131 passed，112 subtests passed，1 warning
+- 第二组：70 passed
+- 合计：201 passed，112 subtests passed，1 warning
+
+现存警告：
+- FastAPI OpenAPI 中 list_core_ai_identities 存在重复 Operation ID。
+- 该警告为既有问题，不阻塞本地运行。

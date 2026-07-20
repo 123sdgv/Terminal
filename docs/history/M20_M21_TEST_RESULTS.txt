@@ -1,0 +1,24 @@
+M20/M21 local validation from sandbox:
+
+python -m pytest tests/test_m20_backup_import_export.py -q
+7 passed
+
+python -m pytest tests/test_m21_final_integration_security.py -q
+6 passed
+
+python -m pytest -q
+154 passed, 1 warning, 112 subtests passed
+
+python -m compileall -q src tests scripts
+passed
+
+python -m unittest discover -s tests -p "test_*.py"
+Ran 20 tests, OK
+
+python scripts/static_check.py
+Static check passed.
+
+python scripts/check_format.py
+Format check passed.
+
+Known warning: FastAPI/OpenAPI duplicate operation id from existing model_instances route; unchanged legacy warning.
