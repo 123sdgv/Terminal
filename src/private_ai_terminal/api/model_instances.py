@@ -160,7 +160,7 @@ def get_model_instance_capabilities(model_instance_id: str, request: Request) ->
     return {"capability_result": service.calculate_capabilities(model_instance_id)}
 
 
-@router.get("/api/core-ai-identities")
+@router.get("/api/core-ai-identities", operation_id="list_registered_core_ai_identities")
 def list_core_ai_identities(request: Request) -> dict[str, Any]:
     service = ModelInstanceService(get_settings(request))
     return {"core_ai_identities": service.list_core_ai_identities()}
