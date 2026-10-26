@@ -91,6 +91,13 @@ class ExternalModelScopeService:
             if not scope_ok:
                 return scope_ok, reason
             return self._object_scope_allows(model_instance, object_id)
+        if source == "worldbook":
+            scope_ok, reason = self._space_scope_allows(model_instance, space_id)
+            if not scope_ok:
+                return scope_ok, reason
+            if str(model_instance.get("owner_scope_type") or "") == "object_scoped":
+                return self._object_scope_allows(model_instance, object_id)
+            return True, "Worldbook entries are limited to proven current Room, Project, or Object owners."
         if source == "tool_results":
             return ("tool_results" in (model_instance.get("allowed_tools") or []), "Tool results require an explicit allowed_tools grant.")
         if source == "project_files":

@@ -10,6 +10,7 @@ from private_ai_terminal.api.config import Settings
 from private_ai_terminal.context_builder.contracts import ContextBuildRequest
 from private_ai_terminal.context_builder.service import ContextBuilderService
 from private_ai_terminal.db.connection import close_quietly, connect_sqlite
+from private_ai_terminal.db.uow import SQLiteUnitOfWork
 from private_ai_terminal.domain.errors import AppError
 from private_ai_terminal.services.conversation_service import ConversationService
 from private_ai_terminal.services.database_service import DatabaseService
@@ -20,7 +21,7 @@ from private_ai_terminal.services.policy_service import PolicyService
 from private_ai_terminal.services.private_notebook_service import PrivateNotebookService
 from private_ai_terminal.services.space_service import SpaceService
 
-LATEST_M13 = "20260629_0022_m29_mcp_compat"
+LATEST_M13 = "20260801_0039_v42_worldbook_contracts"
 
 
 def make_settings(tmp_path: Path) -> Settings:
@@ -66,12 +67,20 @@ def create_non_core_model(settings: Settings, *, identity_type: str, upstream: s
 
 
 def notebook_by_core(settings: Settings, core: str) -> dict:
-    notebooks = PrivateNotebookService(settings).list_notebooks()["private_notebooks"]
-    return next(item for item in notebooks if item["core_ai_type"] == core)
+    with SQLiteUnitOfWork(settings.database_path) as uow:
+        assert uow.private_notebooks is not None
+        uow.private_notebooks.ensure_core_notebooks()
+        notebook = uow.private_notebooks.get_notebook_by_core(core)
+        uow.commit()
+    assert notebook is not None
+    return notebook
 
 
 def page_by_type(settings: Settings, notebook_id: str, page_type: str) -> dict:
-    pages = PrivateNotebookService(settings).list_pages(notebook_id=notebook_id)["pages"]
+    with SQLiteUnitOfWork(settings.database_path) as uow:
+        assert uow.private_notebooks is not None
+        pages = uow.private_notebooks.list_pages(notebook_id)
+        uow.commit()
     return next(item for item in pages if item["page_type"] == page_type)
 
 
@@ -113,11 +122,16 @@ def test_stage2_notebook_listing_repairs_only_missing_core_containers(tmp_path: 
     finally:
         close_quietly(connection)
 
-    notebooks = PrivateNotebookService(settings).list_notebooks()["private_notebooks"]
+    with SQLiteUnitOfWork(settings.database_path) as uow:
+        assert uow.private_notebooks is not None
+        uow.private_notebooks.ensure_core_notebooks()
+        notebooks = uow.private_notebooks.list_notebooks()
+        page_lists = [uow.private_notebooks.list_pages(str(item["id"])) for item in notebooks]
+        uow.commit()
 
     assert [item["core_ai_type"] for item in notebooks] == ["gemini", "claude", "grok", "gpt"]
     assert all(item["root_page_id"] is None for item in notebooks)
-    assert all(PrivateNotebookService(settings).list_pages(notebook_id=item["id"])["pages"] == [] for item in notebooks)
+    assert all(pages == [] for pages in page_lists)
 
 
 def test_m13_identity_binding_not_names_decides_notebook_access(tmp_path: Path) -> None:
@@ -180,7 +194,7 @@ def test_m13_identity_binding_not_names_decides_notebook_access(tmp_path: Path) 
         )
 
 
-def test_m13_private_notebook_api_denies_non_core_name_spoofing(tmp_path: Path) -> None:
+def test_m13_public_notebook_api_is_fail_closed_until_verified_grant_exists(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
     claude_external = create_non_core_model(
@@ -201,17 +215,25 @@ def test_m13_private_notebook_api_denies_non_core_name_spoofing(tmp_path: Path) 
         params={"actor_type": "room_external_model", "model_instance_id": claude_external["id"]},
     )
 
-    assert allowed.status_code == 200
+    assert allowed.status_code == 403
     assert denied.status_code == 403
+    assert allowed.json()["error"]["code"] == "PTA-NOTEBOOK-ACCESS-0403"
+    assert denied.json()["error"]["code"] == "PTA-NOTEBOOK-ACCESS-0403"
 
 
 def test_m13_green_decoration_auto_applies_and_logs_separately(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     service = PrivateNotebookService(settings)
+    gpt_model = create_core_model(settings, core="gpt")
     gpt_notebook = notebook_by_core(settings, "gpt")
     page = page_by_type(settings, gpt_notebook["id"], "home")
 
-    result = service.update_page_decoration(page_id=page["id"], icon="🧭", actor_type="user")
+    result = service.update_page_decoration(
+        page_id=page["id"],
+        icon="🧭",
+        actor_type="core_ai",
+        model_instance_id=gpt_model["id"],
+    )
 
     assert result["page"]["icon"] == "🧭"
     connection = connect_sqlite(settings.database_path)
@@ -226,34 +248,43 @@ def test_m13_green_decoration_auto_applies_and_logs_separately(tmp_path: Path) -
     assert any(row["action_type"] == "private_notebook.decoration.update" for row in decoration_logs)
 
 
-def test_m13_important_page_delete_requires_pending_change_confirmation(tmp_path: Path) -> None:
+def test_m13_important_page_delete_is_core_ai_autonomous_without_generic_pending(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     service = PrivateNotebookService(settings)
-    pending = PendingChangeService(settings)
+    gpt_model = create_core_model(settings, core="gpt")
     gpt_notebook = notebook_by_core(settings, "gpt")
     home = page_by_type(settings, gpt_notebook["id"], "home")
 
-    proposal = service.propose_delete_important_page(page_id=home["id"], reason="M13 test")
-    assert proposal["pending_change"]["risk_level"] == "yellow"
-    assert proposal["pending_change"]["status"] == "awaiting_confirmation"
-    assert service.get_page(page_id=home["id"])["page"]["status"] == "active"
+    applied = service.delete_page_autonomously(
+        page_id=home["id"],
+        model_instance_id=gpt_model["id"],
+        reason="M13 NB-01 autonomy test",
+    )
 
-    pending.confirm_change(pending_change_id=proposal["pending_change"]["id"])
-    applied = pending.apply_change(pending_change_id=proposal["pending_change"]["id"])
-
-    assert applied["pending_change"]["status"] == "applied"
-    assert applied["pending_change"]["apply_result"]["status"] == "archived"
-    assert service.get_page(page_id=home["id"])["page"]["status"] == "archived"
-
+    assert applied["page"]["status"] == "archived"
+    connection = connect_sqlite(settings.database_path)
+    try:
+        pending_count = connection.execute("SELECT COUNT(*) FROM pending_changes").fetchone()[0]
+    finally:
+        close_quietly(connection)
+    assert pending_count == 0
 
 def test_m13_promote_to_public_core_creates_candidate_not_active(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     service = PrivateNotebookService(settings)
     pending = PendingChangeService(settings)
+    claude_model = create_core_model(settings, core="claude")
     claude_notebook = notebook_by_core(settings, "claude")
     table_page = page_by_type(settings, claude_notebook["id"], "table")
 
-    proposal = service.propose_promote_to_public_core(page_id=table_page["id"], title="Notebook promoted candidate")
+    proposal = service.propose_promote_to_public_core(
+        page_id=table_page["id"],
+        title="Notebook promoted candidate",
+        summary="New candidate summary",
+        content="New public candidate body",
+        actor_type="core_ai",
+        model_instance_id=claude_model["id"],
+    )
     pending.confirm_change(pending_change_id=proposal["pending_change"]["id"])
     applied = pending.apply_change(pending_change_id=proposal["pending_change"]["id"])
     promoted_id = applied["pending_change"]["apply_result"]["promoted_memory_card_id"]

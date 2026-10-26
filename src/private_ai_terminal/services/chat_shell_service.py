@@ -10,6 +10,7 @@ from private_ai_terminal.api.config import Settings
 from private_ai_terminal.db.common import from_json_text
 from private_ai_terminal.db.connection import close_quietly, connect_sqlite
 from private_ai_terminal.domain.errors import AppError
+from private_ai_terminal.core_ai.invocation_service import CoreAIInvocationService
 from private_ai_terminal.services.conversation_service import ConversationService
 
 
@@ -97,22 +98,54 @@ class ChatShellService:
             },
         )
 
-    def regenerate(self, *, conversation_id: str, message_id: str, request_id: str, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
-        service = ConversationService(self._settings)
-        return self._call_first_available(
-            service,
-            (
-                "regenerate_from_message",
-                "regenerate_response",
-                "create_regeneration_branch",
-                "create_sibling_reply_branch",
-            ),
-            {
-                "conversation_id": conversation_id,
-                "message_id": message_id,
-                "request_id": request_id,
-                "metadata": metadata or {"operation": "m10.ui.regenerate"},
-            },
+    def regenerate(
+        self,
+        *,
+        conversation_id: str,
+        message_id: str,
+        request_id: str,
+        core_ai_type: str | None = None,
+        scenario: str | None = None,
+        timeout_seconds: float = 30.0,
+        retry_count: int = 0,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return CoreAIInvocationService(self._settings).retry(
+            conversation_id=conversation_id,
+            source_message_id=message_id,
+            request_id=request_id,
+            core_ai_type=core_ai_type,
+            scenario=scenario,
+            timeout_seconds=timeout_seconds,
+            retry_count=retry_count,
+            metadata=metadata or {"operation": "m10.ui.regenerate"},
+        )
+
+    def save_and_send(
+        self,
+        *,
+        conversation_id: str,
+        message_id: str,
+        content: str,
+        request_id: str,
+        core_ai_type: str,
+        expected_active_version_id: str | None = None,
+        scenario: str | None = None,
+        timeout_seconds: float = 30.0,
+        retry_count: int = 0,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return CoreAIInvocationService(self._settings).save_and_send(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            content=content,
+            core_ai_type=core_ai_type,
+            expected_active_version_id=expected_active_version_id,
+            request_id=request_id,
+            scenario=scenario,
+            timeout_seconds=timeout_seconds,
+            retry_count=retry_count,
+            metadata=metadata or {"operation": "m10.ui.save_and_send"},
         )
 
     def truncate(self, *, conversation_id: str, message_id: str, request_id: str, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -128,6 +161,7 @@ class ChatShellService:
             {
                 "conversation_id": conversation_id,
                 "message_id": message_id,
+                "expected_conversation_id": conversation_id,
                 "request_id": request_id,
                 "metadata": metadata or {"operation": "m10.ui.truncate"},
             },
@@ -142,22 +176,12 @@ class ChatShellService:
         request_id: str,
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        service = ConversationService(self._settings)
-        return self._call_first_available(
-            service,
-            (
-                "new_conversation_from_message",
-                "create_conversation_from_message",
-                "fork_conversation_from_message",
-                "copy_conversation_from_message",
-            ),
-            {
-                "conversation_id": conversation_id,
-                "message_id": message_id,
-                "title": title,
-                "request_id": request_id,
-                "metadata": metadata or {"operation": "m10.ui.new_from_message"},
-            },
+        return ConversationService(self._settings).new_conversation_from_message(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            title=title,
+            request_id=request_id,
+            metadata=metadata or {"operation": "m10.ui.new_from_message"},
         )
 
     def _call_first_available(self, service: ConversationService, names: tuple[str, ...], values: dict[str, Any]) -> dict[str, Any]:
@@ -191,8 +215,13 @@ class ChatShellService:
             parent_messages = self._collect_branch_path(connection, branches, parent)
             forked_from_message_id = branch.get("forked_from_message_id")
             if forked_from_message_id:
+                forked_from_version_id = branch.get("forked_from_version_id")
                 for message in parent_messages:
-                    messages.append(message)
+                    selected_message = dict(message)
+                    if str(message.get("id")) == str(forked_from_message_id) and forked_from_version_id:
+                        selected_message["active_version_id"] = str(forked_from_version_id)
+                        selected_message["branch_frozen_version_id"] = str(forked_from_version_id)
+                    messages.append(selected_message)
                     if str(message.get("id")) == str(forked_from_message_id):
                         break
             else:
@@ -204,7 +233,7 @@ class ChatShellService:
             (str(branch["conversation_id"]), str(branch["id"])),
             order_by="created_at, id",
         )
-        messages.extend(current_messages)
+        messages.extend(self._order_branch_messages(current_messages))
         seen: set[str] = set()
         deduped: list[dict[str, Any]] = []
         for message in messages:
@@ -213,6 +242,45 @@ class ChatShellService:
                 seen.add(message_id)
                 deduped.append(message)
         return deduped
+
+    def _order_branch_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Return one branch in parent-before-child order.
+
+        ``created_at`` has second-level precision in the current schema. A user
+        message and its assistant reply can therefore share the same timestamp,
+        while UUID ordering may place the reply first. UI and copy views must
+        follow ``parent_message_id`` instead of relying on timestamp/UUID order.
+        """
+        if len(messages) <= 1:
+            return messages
+
+        by_id = {str(message["id"]): message for message in messages}
+        children_by_parent: dict[str | None, list[dict[str, Any]]] = {}
+        for message in messages:
+            parent_id = message.get("parent_message_id")
+            parent_key = str(parent_id) if parent_id is not None and str(parent_id) in by_id else None
+            children_by_parent.setdefault(parent_key, []).append(message)
+
+        for siblings in children_by_parent.values():
+            siblings.sort(key=lambda item: (str(item.get("created_at") or ""), str(item.get("id") or "")))
+
+        ordered: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        def visit(message: dict[str, Any]) -> None:
+            message_id = str(message["id"])
+            if message_id in seen:
+                return
+            seen.add(message_id)
+            ordered.append(message)
+            for child in children_by_parent.get(message_id, []):
+                visit(child)
+
+        for root in children_by_parent.get(None, []):
+            visit(root)
+        for message in messages:
+            visit(message)
+        return ordered
 
     def _find_branch(self, branches: list[dict[str, Any]], branch_id: str) -> dict[str, Any] | None:
         return next((branch for branch in branches if str(branch.get("id")) == branch_id), None)

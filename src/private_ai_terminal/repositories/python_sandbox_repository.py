@@ -141,6 +141,39 @@ class PythonSandboxJobRepository:
         )
         return self.require(job_id)
 
+
+    def link_capability_receipt(
+        self,
+        job_id: str,
+        *,
+        invocation_id: str,
+        context_result_id: str | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        self._connection.execute(
+            """
+            UPDATE python_sandbox_jobs
+            SET capability_invocation_id = ?,
+                capability_context_result_id = COALESCE(?, capability_context_result_id),
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (invocation_id, context_result_id, now, job_id),
+        )
+        return self.require(job_id)
+
+    def link_context_result(self, job_id: str, context_result_id: str) -> dict[str, Any]:
+        now = utc_now()
+        self._connection.execute(
+            """
+            UPDATE python_sandbox_jobs
+            SET capability_context_result_id = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (context_result_id, now, job_id),
+        )
+        return self.require(job_id)
+
     def reject(self, job_id: str, *, reason: str = "") -> dict[str, Any]:
         now = utc_now()
         self._connection.execute(

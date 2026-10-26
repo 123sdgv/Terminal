@@ -126,12 +126,25 @@ class SearchRunRepository:
         requires_confirmation: bool = True,
         requested_by: str = "user",
         metadata: dict[str, Any] | None = None,
+        execution_mode: str = "legacy_untrusted",
+        provider_name: str = "manual",
+        capability_invocation_id: str | None = None,
+        capability_context_result_id: str | None = None,
+        provider_request_hash: str | None = None,
+        provider_response_hash: str | None = None,
+        provider_started_at: str | None = None,
+        provider_finished_at: str | None = None,
+        initial_status: str = "pending_confirmation",
     ) -> dict[str, Any]:
         ensure_json_serializable(raw_results or [])
         ensure_json_serializable(evidence_pack)
         ensure_json_serializable(conflicts or [])
         ensure_json_serializable(missing_info or [])
         ensure_json_serializable(metadata or {})
+        if execution_mode not in {"legacy_untrusted", "trusted_provider"}:
+            raise ValueError("invalid search execution mode")
+        if initial_status not in {"pending_confirmation", "succeeded", "failed", "rejected"}:
+            raise ValueError("invalid search run status")
         run_id = new_id()
         now = utc_now()
         self._connection.execute(
@@ -139,9 +152,11 @@ class SearchRunRepository:
             INSERT INTO search_runs(
                 id, project_id, conversation_id, provider_config_id, query_text, requested_by, status,
                 requires_confirmation, confirmed_by_user, raw_results_json, evidence_pack_json, summary_text,
-                conflicts_json, missing_info_json, source_count, confirmed_at, finished_at, created_at, updated_at, metadata_json
+                conflicts_json, missing_info_json, source_count, confirmed_at, finished_at, created_at, updated_at, metadata_json,
+                execution_mode, provider_name, capability_invocation_id, capability_context_result_id,
+                provider_request_hash, provider_response_hash, provider_started_at, provider_finished_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, 'pending_confirmation', ?, 0, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 run_id,
@@ -150,6 +165,7 @@ class SearchRunRepository:
                 provider_config_id,
                 query_text.strip(),
                 requested_by,
+                initial_status,
                 int(requires_confirmation),
                 to_json_text(raw_results or []),
                 to_json_text(evidence_pack),
@@ -160,6 +176,14 @@ class SearchRunRepository:
                 now,
                 now,
                 to_json_text(metadata or {}),
+                execution_mode,
+                provider_name,
+                capability_invocation_id,
+                capability_context_result_id,
+                provider_request_hash,
+                provider_response_hash,
+                provider_started_at,
+                provider_finished_at,
             ),
         )
         return self.require(run_id)
@@ -205,6 +229,26 @@ class SearchRunRepository:
             [*params, max(1, min(limit, 500)), max(0, offset)],
         ).fetchall()
         return [self._row_to_dict(row) for row in rows]
+
+
+    def set_receipt_links(
+        self,
+        run_id: str,
+        *,
+        capability_invocation_id: str | None = None,
+        capability_context_result_id: str | None = None,
+    ) -> dict[str, Any]:
+        self._connection.execute(
+            """
+            UPDATE search_runs
+            SET capability_invocation_id = COALESCE(?, capability_invocation_id),
+                capability_context_result_id = COALESCE(?, capability_context_result_id),
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (capability_invocation_id, capability_context_result_id, utc_now(), run_id),
+        )
+        return self.require(run_id)
 
     def confirm(self, run_id: str, *, status: str) -> dict[str, Any]:
         now = utc_now()

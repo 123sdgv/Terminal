@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
 
 from private_ai_terminal.api.config import Settings
@@ -34,14 +36,11 @@ class PrivateNotebookService:
         request_id: str | None = None,
     ) -> dict[str, Any]:
         actor = self._actor_snapshot(model_instance_id) if model_instance_id else None
+        self._require_core_actor(actor)
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.private_notebooks is not None
             uow.private_notebooks.ensure_core_notebooks()
-            if actor_type == "user" and actor is None:
-                notebooks = uow.private_notebooks.list_notebooks()
-            else:
-                self._require_core_actor(actor)
-                notebooks = uow.private_notebooks.list_notebooks(core_ai_type=str(actor["core_ai_binding"]))
+            notebooks = uow.private_notebooks.list_notebooks(core_ai_type=str(actor["core_ai_binding"]))
             uow.commit()
         return {"private_notebooks": notebooks}
 
@@ -58,8 +57,7 @@ class PrivateNotebookService:
             assert uow.private_notebooks is not None
             notebook = self._require_notebook(uow, notebook_id)
             uow.commit()
-        if actor_type != "user" or actor is not None:
-            self._decide_notebook_read(actor=actor, notebook=notebook, request_id=request_id)
+        self._decide_notebook_read(actor=actor, notebook=notebook, request_id=request_id)
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.private_notebooks is not None
             notebook = self._require_notebook(uow, notebook_id)
@@ -122,8 +120,7 @@ class PrivateNotebookService:
             page = self._require_page(uow, page_id)
             notebook = self._require_notebook(uow, str(page["notebook_id"]))
             uow.commit()
-        if actor_type != "user" or actor is not None:
-            self._decide_notebook_read(actor=actor, notebook=notebook, request_id=request_id)
+        self._decide_notebook_read(actor=actor, notebook=notebook, request_id=request_id)
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.private_notebooks is not None
             page = self._require_page(uow, page_id)
@@ -169,8 +166,7 @@ class PrivateNotebookService:
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.private_notebooks is not None
             notebook = self._require_notebook(uow, notebook_id)
-            if actor_type != "user" or actor is not None:
-                self._require_same_core_actor(actor, notebook)
+            self._require_same_core_actor(actor, notebook)
             page = uow.private_notebooks.create_page(
                 notebook_id=notebook_id,
                 database_id=database_id,
@@ -199,8 +195,13 @@ class PrivateNotebookService:
                 decision="allow",
                 status="success",
                 request_id=request_id,
-                after=page,
-                metadata={"notebook_id": notebook_id},
+                metadata={
+                    "notebook_id": notebook_id,
+                    "page_id": page["id"],
+                    "page_type": page["page_type"],
+                    "importance": page["importance"],
+                    "content_redacted": True,
+                },
             )
             uow.commit()
         return {"private_notebook": notebook, "page": page}
@@ -221,8 +222,7 @@ class PrivateNotebookService:
             assert uow.private_notebooks is not None
             before = self._require_page(uow, page_id)
             notebook = self._require_notebook(uow, str(before["notebook_id"]))
-            if actor_type != "user" or actor is not None:
-                self._require_same_core_actor(actor, notebook)
+            self._require_same_core_actor(actor, notebook)
             after = uow.private_notebooks.update_page_content(
                 page_id,
                 title=title,
@@ -245,9 +245,15 @@ class PrivateNotebookService:
                 decision="allow",
                 status="success",
                 request_id=request_id,
-                before=before,
-                after=after,
-                metadata={"notebook_id": notebook["id"]},
+                metadata={
+                    "notebook_id": notebook["id"],
+                    "page_id": page_id,
+                    "changed_fields": [
+                        name for name, value in (("title", title), ("summary", summary), ("importance", importance))
+                        if value is not None
+                    ],
+                    "content_redacted": True,
+                },
             )
             uow.commit()
         return {"private_notebook": notebook, "page": after}
@@ -272,8 +278,7 @@ class PrivateNotebookService:
             before = self._require_page(uow, page_id)
             notebook = self._require_notebook(uow, str(before["notebook_id"]))
             uow.commit()
-        if actor_type != "user" or actor is not None:
-            self._require_same_core_actor(actor, notebook)
+        self._require_same_core_actor(actor, notebook)
         self._policy.decide(
             resource_type="private_notebook",
             resource_id=str(notebook["id"]),
@@ -336,9 +341,19 @@ class PrivateNotebookService:
                 decision="allow",
                 status="success",
                 request_id=request_id,
-                before=before,
-                after=after,
-                metadata={"decoration_id": decoration_row["id"], "green_zone_auto_applied": True},
+                metadata={
+                    "notebook_id": notebook["id"],
+                    "page_id": page_id,
+                    "decoration_id": decoration_row["id"],
+                    "green_zone_auto_applied": True,
+                    "changed_fields": [
+                        name for name, value in (
+                            ("icon", icon), ("cover", cover), ("sort_order", sort_order),
+                            ("is_collapsed", is_collapsed), ("layout", layout), ("decoration", decoration)
+                        ) if value is not None
+                    ],
+                    "content_redacted": True,
+                },
             )
             uow.commit()
         return {"private_notebook": notebook, "page": after, "decoration": decoration_row}
@@ -360,8 +375,7 @@ class PrivateNotebookService:
             assert uow.private_notebooks is not None
             page = self._require_page(uow, page_id)
             notebook = self._require_notebook(uow, str(page["notebook_id"]))
-            if actor_type != "user" or actor is not None:
-                self._require_same_core_actor(actor, notebook)
+            self._require_same_core_actor(actor, notebook)
             block = uow.private_notebooks.create_block(
                 notebook_id=str(notebook["id"]),
                 page_id=page_id,
@@ -385,8 +399,14 @@ class PrivateNotebookService:
                 decision="allow",
                 status="success",
                 request_id=request_id,
-                after=block,
-                metadata={"notebook_id": notebook["id"], "page_id": page_id},
+                metadata={
+                    "notebook_id": notebook["id"],
+                    "page_id": page_id,
+                    "block_id": block["id"],
+                    "block_type": block["block_type"],
+                    "importance": block["importance"],
+                    "content_redacted": True,
+                },
             )
             uow.commit()
         return {"private_notebook": notebook, "page": page, "block": block}
@@ -409,8 +429,7 @@ class PrivateNotebookService:
             before = uow.private_notebooks.require_block(block_id)
             page = self._require_page(uow, str(before["page_id"]))
             notebook = self._require_notebook(uow, str(before["notebook_id"]))
-            if actor_type != "user" or actor is not None:
-                self._require_same_core_actor(actor, notebook)
+            self._require_same_core_actor(actor, notebook)
             after = uow.private_notebooks.update_block(
                 block_id,
                 content=content,
@@ -434,9 +453,18 @@ class PrivateNotebookService:
                 decision="allow",
                 status="success",
                 request_id=request_id,
-                before=before,
-                after=after,
-                metadata={"notebook_id": notebook["id"], "page_id": page["id"]},
+                metadata={
+                    "notebook_id": notebook["id"],
+                    "page_id": page["id"],
+                    "block_id": block_id,
+                    "changed_fields": [
+                        name for name, value in (
+                            ("content", content), ("summary", summary),
+                            ("is_collapsed", is_collapsed), ("sort_order", sort_order)
+                        ) if value is not None
+                    ],
+                    "content_redacted": True,
+                },
             )
             uow.commit()
         return {"private_notebook": notebook, "page": page, "block": after}
@@ -451,40 +479,64 @@ class PrivateNotebookService:
         model_instance_id: str | None = None,
         request_id: str | None = None,
     ) -> dict[str, Any]:
+        """Deprecated compatibility path; only the owning Core AI may call it.
+
+        NB-01 uses :meth:`delete_page_autonomously` for model-private cleanup and
+        does not place that cleanup in generic Pending.
+        """
+        actor = self._actor_snapshot(model_instance_id) if model_instance_id else None
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.private_notebooks is not None
             page = self._require_page(uow, page_id)
             notebook = self._require_notebook(uow, str(page["notebook_id"]))
             uow.commit()
-        if page["importance"] != "important":
-            raise AppError("PTA-NOTEBOOK-1004", "Only important pages use the important delete proposal path.", 400)
-        proposed_after = {**page, "status": "archived", "delete_proposal_reason": reason}
-        result = PendingChangeService(self._settings).propose_change(
-            change_type="private_notebook.page.archive_important",
-            target_type="private_notebook",
-            target_id=str(notebook["id"]),
-            operation=DELETE_IMPORTANT_OPERATION,
-            scope_space_id=str(notebook["space_id"]),
-            actor_type=actor_type,
-            actor_id=actor_id,
-            model_instance_id=model_instance_id,
-            idempotency_key=f"m13-delete-important:{page_id}:{reason}",
-            before=page,
-            proposed_after=proposed_after,
-            apply_payload={"page_id": page_id, "reason": reason},
-            metadata={"resource_core_ai_type": notebook["core_ai_type"], "page_id": page_id},
-            request_id=request_id,
+        self._require_same_core_actor(actor, notebook)
+        raise AppError(
+            "PTA-NOTEBOOK-PENDING-REMOVED",
+            "Core AI Notebook cleanup is autonomous and does not use generic Pending.",
+            409,
         )
-        self._record_proposal_log(
-            action_type="private_notebook.page.delete_proposal",
-            target_id=page_id,
-            notebook=notebook,
-            actor_type=actor_type,
-            actor_id=actor_id or model_instance_id,
-            request_id=request_id,
-            output_data=result,
-        )
-        return result
+
+    def delete_page_autonomously(
+        self,
+        *,
+        page_id: str,
+        model_instance_id: str,
+        reason: str = "",
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        actor = self._actor_snapshot(model_instance_id)
+        with SQLiteUnitOfWork(self._settings.database_path) as uow:
+            assert uow.private_notebooks is not None
+            assert uow.audit_logs is not None
+            page = self._require_page(uow, page_id)
+            notebook = self._require_notebook(uow, str(page["notebook_id"]))
+            self._require_same_core_actor(actor, notebook)
+            archived = uow.private_notebooks.archive_page(page_id)
+            uow.audit_logs.insert_event(
+                log_type="notebook_content_edit",
+                action_type="private_notebook.page.archive_autonomous",
+                event_name="private_notebook.page.archived_autonomously.v1",
+                actor_type="core_ai",
+                actor_id=model_instance_id,
+                target_type="private_notebook_page",
+                target_id=page_id,
+                scope_space_id=notebook.get("space_id"),
+                risk_level="green",
+                decision="allow",
+                status="success",
+                request_id=request_id,
+                metadata={
+                    "notebook_id": notebook["id"],
+                    "page_id": page_id,
+                    "importance": page["importance"],
+                    "reason_present": bool(reason.strip()),
+                    "content_redacted": True,
+                    "generic_pending_created": False,
+                },
+            )
+            uow.commit()
+        return {"private_notebook": notebook, "page": archived}
 
     def propose_promote_to_public_core(
         self,
@@ -498,19 +550,44 @@ class PrivateNotebookService:
         model_instance_id: str | None = None,
         request_id: str | None = None,
     ) -> dict[str, Any]:
+        actor = self._actor_snapshot(model_instance_id) if model_instance_id else None
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.private_notebooks is not None
             page = self._require_page(uow, page_id)
             notebook = self._require_notebook(uow, str(page["notebook_id"]))
             blocks = uow.private_notebooks.list_blocks(page_id)
             uow.commit()
-        block_text = "\n".join(str(block.get("summary") or block.get("content") or "") for block in blocks).strip()
+        self._require_same_core_actor(actor, notebook)
+        if content is None or not content.strip():
+            raise AppError(
+                "PTA-NOTEBOOK-PROMOTION-1000",
+                "The corresponding Core AI must provide a new public candidate body.",
+                400,
+            )
+        candidate_title = (title or "Notebook public-memory candidate").strip()
+        candidate_summary = (summary or "Core AI proposed a new public-memory candidate.").strip()
         public_shell = {
-            "title": title or page["title"],
-            "summary": summary or page["summary"] or f"来自 {notebook['core_ai_type']} 私人 Notebook 的候选公共记忆。",
-            "content": content if content is not None else block_text,
+            "title": candidate_title,
+            "summary": candidate_summary,
+            "content": content,
             "card_type": "note",
-            "tags": ["private_notebook", str(notebook["core_ai_type"])],
+            "tags": ["private_notebook_candidate", str(notebook["core_ai_type"])],
+        }
+        source_snapshot = {
+            "notebook_id": notebook["id"],
+            "page_id": page_id,
+            "block_ids": [str(block["id"]) for block in blocks],
+        }
+        source_hash_material = json.dumps(
+            {"page": page, "blocks": blocks},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        protected_source_ref = {
+            **source_snapshot,
+            "source_snapshot_sha256": hashlib.sha256(source_hash_material).hexdigest(),
+            "content_redacted": True,
         }
         result = PendingChangeService(self._settings).propose_change(
             change_type="private_notebook.promote_to_public_core",
@@ -518,24 +595,38 @@ class PrivateNotebookService:
             target_id=str(notebook["id"]),
             operation=PROMOTE_OPERATION,
             scope_space_id=str(notebook["space_id"]),
-            actor_type=actor_type,
-            actor_id=actor_id,
-            model_instance_id=model_instance_id,
-            idempotency_key=f"m13-promote:{page_id}:{public_shell['title']}",
-            before={"page": page, "blocks": blocks},
+            actor_type="core_ai",
+            actor_id=str(actor["id"]),
+            model_instance_id=str(actor["id"]),
+            idempotency_key=f"v42-nb01-promote:{page_id}:{hashlib.sha256(content.encode('utf-8')).hexdigest()}",
+            before={"protected_source_ref": protected_source_ref},
             proposed_after={"public_core_candidate": public_shell},
-            apply_payload={"page_id": page_id, "public_core_shell": public_shell},
-            metadata={"resource_core_ai_type": notebook["core_ai_type"], "page_id": page_id},
+            apply_payload={
+                "page_id": page_id,
+                "public_core_shell": public_shell,
+                "protected_source_ref": protected_source_ref,
+            },
+            metadata={
+                "resource_core_ai_type": notebook["core_ai_type"],
+                "page_id": page_id,
+                "source_content_redacted": True,
+            },
             request_id=request_id,
         )
         self._record_proposal_log(
             action_type="private_notebook.promote_to_public_core",
             target_id=page_id,
             notebook=notebook,
-            actor_type=actor_type,
-            actor_id=actor_id or model_instance_id,
+            actor_type="core_ai",
+            actor_id=str(actor["id"]),
             request_id=request_id,
-            output_data=result,
+            output_data={
+                "pending_change_id": result.get("pending_change", {}).get("id"),
+                "status": result.get("pending_change", {}).get("status"),
+                "candidate_title_length": len(candidate_title),
+                "candidate_summary_length": len(candidate_summary),
+                "candidate_content_length": len(content),
+            },
         )
         return result
 
@@ -592,7 +683,7 @@ class PrivateNotebookService:
 
     def _require_core_actor(self, actor: dict[str, Any] | None) -> None:
         if actor is None:
-            raise AppError("PTA-NOTEBOOK-1000", "Notebook model access requires model identity.", 400)
+            raise AppError("PTA-NOTEBOOK-0403", "Notebook access requires the owning Core AI identity.", 403)
         if actor.get("system_identity_type") != "core_ai" or actor.get("core_ai_binding") not in CORE_AI_TYPES:
             raise AppError("PTA-NOTEBOOK-0403", "Only explicit Core AI identities can access private Notebook.", 403)
 

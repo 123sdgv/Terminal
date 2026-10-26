@@ -1,0 +1,67 @@
+{
+  "schema_version": "v42-prompt01-contract/v1",
+  "module_id": "V42-BE-PROMPT-01-R1",
+  "database_migration": "20260801_0039_v42_worldbook_contracts",
+  "policy_version": "v42-prompt01-v1",
+  "system_protocol": {
+    "backend_owned": true,
+    "authority_grant": false,
+    "identity_source": "persisted_model_instance_binding_only",
+    "context_source": "system_identity",
+    "context_builder_sole_ingress": true,
+    "historical_context_recalculation": false,
+    "mandatory_sections": [
+      "identity",
+      "visible_and_invisible_content",
+      "capabilities",
+      "formal_writes_and_side_effects",
+      "cross_model_summary",
+      "notebook_isolation",
+      "truthfulness"
+    ]
+  },
+  "capability_policy": {
+    "source": "capability_registry_same_space_same_turn",
+    "without_turn": "fail_closed_empty",
+    "creates_invocation": false,
+    "is_authority_grant": false
+  },
+  "optional_system_prompt": {
+    "purpose": "system_task_guidance",
+    "versions_immutable": true,
+    "exact_space_scope": true,
+    "root_inherits_to_room": false,
+    "content_hash_frozen": true,
+    "version_id_frozen": true,
+    "can_override_protocol": false,
+    "can_expand_permissions": false
+  },
+  "protected_client_fields": [
+    "authority_grant",
+    "effective_capability_keys",
+    "protocol_content",
+    "protocol_policy_version",
+    "protocol_sha256",
+    "system_identity_type",
+    "core_ai_binding",
+    "runtime_role"
+  ],
+  "authority": {
+    "grants_identity": false,
+    "grants_memory_access": false,
+    "grants_notebook_access": false,
+    "grants_file_access": false,
+    "grants_cross_space_access": false,
+    "grants_shell": false,
+    "grants_network": false,
+    "bypasses_pending_change": false
+  },
+  "excluded": [
+    "final_frontend",
+    "visual_design",
+    "complete_interaction",
+    "tui_appearance",
+    "concrete_room",
+    "ai_sandbox_game_room"
+  ]
+}

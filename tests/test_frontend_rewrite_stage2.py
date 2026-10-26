@@ -57,17 +57,12 @@ def test_stage2_keeps_requested_visual_entries_and_public_memory_add_button() ->
     assert "renderMcpSettings" in js
 
 
-def test_stage2_notebook_and_public_memory_backend_smoke(tmp_path: Path) -> None:
+def test_stage2_notebook_is_locked_and_public_memory_backend_smoke(tmp_path: Path) -> None:
     client = make_client(tmp_path)
 
     notebooks = client.get("/api/private-notebooks")
-    assert notebooks.status_code == 200
-    assert {item["core_ai_type"] for item in notebooks.json()["private_notebooks"]} == {
-        "gemini",
-        "gpt",
-        "claude",
-        "grok",
-    }
+    assert notebooks.status_code == 403
+    assert notebooks.json()["error"]["code"] == "PTA-NOTEBOOK-ACCESS-0403"
 
     created = client.post(
         "/api/public-memory/cards/candidates",

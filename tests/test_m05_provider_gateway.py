@@ -13,7 +13,7 @@ from private_ai_terminal.services.database_service import DatabaseService
 from private_ai_terminal.services.model_instance_service import ModelInstanceService
 from private_ai_terminal.services.provider_gateway_service import ProviderGatewayService
 
-LATEST_M06 = "20260629_0022_m29_mcp_compat"
+LATEST_M06 = "20260801_0039_v42_worldbook_contracts"
 
 
 def make_settings(tmp_path: Path) -> Settings:
@@ -54,7 +54,7 @@ def test_api_key_ref_does_not_store_or_return_secret(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     service = ApiKeyService(settings)
     token_prefix = "sk-test"
-    secret = token_prefix + "-secret-value-123456"
+    secret = token_prefix + "-secret-value-1234567890"
 
     created = service.create_api_key_ref(provider_name="openrouter", key_alias="main", secret_value=secret)
 
@@ -135,7 +135,7 @@ def test_fake_provider_error_normalization(tmp_path: Path, scenario: str, expect
     assert "secret prompt" not in log_text
 
 
-def test_missing_api_key_ref_for_openrouter_returns_safe_error(tmp_path: Path) -> None:
+def test_public_provider_chat_is_disabled_before_provider_resolution(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     model = ModelInstanceService(settings).create_model_instance(
         provider_name="openrouter",
@@ -154,6 +154,105 @@ def test_missing_api_key_ref_for_openrouter_returns_safe_error(tmp_path: Path) -
         json={"messages": [{"role": "user", "content": "hi"}]},
     )
 
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "PTA-PROVIDER-1004"
-    assert "API key reference is required" in response.json()["error"]["message"]
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "PTA-PROVIDER-0403"
+    connection = connect_sqlite(settings.database_path)
+    try:
+        invocation_count = connection.execute("SELECT COUNT(*) FROM provider_invocation_records").fetchone()[0]
+    finally:
+        close_quietly(connection)
+    assert invocation_count == 0
+
+
+def test_api_key_public_route_uses_pending_without_persisting_secret_material(tmp_path: Path) -> None:
+    settings = upgrade(tmp_path)
+    client = TestClient(create_app(settings))
+    secret = "".join(["sk-perm01-", "volatile-", "secret-123456789"])
+
+    proposed = client.post(
+        "/api/api-key-refs",
+        json={"provider_name": "openrouter", "key_alias": "formal", "secret_value": secret},
+        headers={"X-Idempotency-Key": "m05-key-create-formal-v1"},
+    )
+    assert proposed.status_code == 200, proposed.text
+    pending = proposed.json()
+    pending_id = pending["pending_change"]["id"]
+    assert pending["pending_change"]["status"] == "awaiting_confirmation"
+    assert client.get("/api/api-key-refs").json()["api_key_refs"] == []
+    serialized = str(pending)
+    assert secret not in serialized
+    stage_handle = pending["action_items"][0]["apply_payload"]["stage_handle"]
+    assert stage_handle and stage_handle != "[redacted]"
+
+    connection = connect_sqlite(settings.database_path)
+    try:
+        db_text = "\n".join(
+            str(row[0])
+            for row in connection.execute(
+                "SELECT proposed_after_json || apply_payload_json || metadata_json FROM pending_changes WHERE id = ?",
+                (pending_id,),
+            )
+        )
+        item_text = "\n".join(
+            str(row[0])
+            for row in connection.execute(
+                "SELECT proposed_after_json || apply_payload_json || metadata_json FROM pending_action_items WHERE pending_change_id = ?",
+                (pending_id,),
+            )
+        )
+        log_text = "\n".join(
+            str(row[0])
+            for row in connection.execute(
+                "SELECT before_json || after_json || input_json || output_json || metadata_json FROM logs"
+            )
+        )
+    finally:
+        close_quietly(connection)
+    assert secret not in db_text + item_text + log_text
+
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    key_ref = applied.json()["pending_change"]["apply_result"]["api_key_ref"]
+    assert key_ref["storage_ref"] == "[redacted-storage-ref]"
+    record, resolved_secret = ApiKeyService(settings).resolve_secret(key_ref["id"])
+    assert record["id"] == key_ref["id"]
+    assert resolved_secret == secret
+
+    replay = client.post(
+        "/api/api-key-refs",
+        json={"provider_name": "openrouter", "key_alias": "formal", "secret_value": secret},
+        headers={"X-Idempotency-Key": "m05-key-create-formal-v1"},
+    )
+    assert replay.status_code == 200
+    assert replay.json()["idempotent_replay"] is True
+    assert replay.json()["pending_change"]["id"] == pending_id
+
+
+def test_api_key_pending_reject_discards_volatile_secret_and_same_key_different_secret_conflicts(tmp_path: Path) -> None:
+    settings = upgrade(tmp_path)
+    client = TestClient(create_app(settings))
+    first_secret = "".join(["sk-perm01-", "reject-", "secret-123456789"])
+    proposed = client.post(
+        "/api/api-key-refs",
+        json={"provider_name": "openrouter", "key_alias": "reject-me", "secret_value": first_secret},
+        headers={"X-Idempotency-Key": "m05-key-reject-v1"},
+    )
+    assert proposed.status_code == 200
+    pending_id = proposed.json()["pending_change"]["id"]
+    stage_handle = proposed.json()["action_items"][0]["apply_payload"]["stage_handle"]
+
+    conflict = client.post(
+        "/api/api-key-refs",
+        json={"provider_name": "openrouter", "key_alias": "reject-me", "secret_value": "sk-different-987654321"},
+        headers={"X-Idempotency-Key": "m05-key-reject-v1"},
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "PTA-IDEMPOTENCY-0409"
+
+    rejected = client.post(f"/api/pending-changes/{pending_id}/reject", json={"reason": "not now"})
+    assert rejected.status_code == 200
+    with pytest.raises(Exception) as exc_info:
+        ApiKeyService(settings)._stage.peek(stage_handle)
+    assert getattr(exc_info.value, "code") == "PTA-KEY-STAGE-0410"
+    assert client.get("/api/api-key-refs").json()["api_key_refs"] == []

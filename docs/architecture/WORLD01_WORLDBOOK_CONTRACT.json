@@ -1,0 +1,66 @@
+{
+  "schema_version": "v42-world01-contract/v1",
+  "module_id": "V42-BE-WORLD-01-R1",
+  "database_migration": "20260801_0039_v42_worldbook_contracts",
+  "owner_types": [
+    "room",
+    "project",
+    "object"
+  ],
+  "formal_write_gateway": "PERM-01 Pending Change",
+  "version_policy": {
+    "immutable_versions": true,
+    "active_version_pointer": true,
+    "in_place_content_rewrite": false
+  },
+  "scope_policy": {
+    "root_owner_allowed": false,
+    "root_inherits_to_room": false,
+    "room_owner_requires_persisted_room_scope": true,
+    "object_owner_requires_same_owning_room": true,
+    "project_owner_requires_persisted_conversation_link": true
+  },
+  "trigger_policy": {
+    "deterministic": true,
+    "matching_rule": "unicode_casefold_substring",
+    "keyword_limit": 50,
+    "keyword_max_length": 100,
+    "semantic_triggering": false,
+    "model_decides_trigger": false
+  },
+  "context_builder": {
+    "sole_ingress": true,
+    "source_type": "worldbook",
+    "explicit_provenance": true,
+    "records": [
+      "entry_id",
+      "version_id",
+      "version_number",
+      "owner_type",
+      "owner_id",
+      "triggered_keywords",
+      "priority",
+      "token_budget",
+      "token_count",
+      "content_hash",
+      "truncation"
+    ],
+    "historical_record_immutable": true
+  },
+  "authority": {
+    "grants_memory_access": false,
+    "grants_notebook_access": false,
+    "grants_file_access": false,
+    "grants_cross_space_access": false,
+    "grants_shell": false,
+    "grants_network": false
+  },
+  "excluded": [
+    "final_frontend",
+    "visual_design",
+    "complete_interaction",
+    "tui_appearance",
+    "concrete_room",
+    "ai_sandbox_game_room"
+  ]
+}

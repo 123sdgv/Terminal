@@ -21,6 +21,7 @@ class ContextBuildPayload(BaseModel):
     trigger_message_id: str | None = None
     space_id: str | None = None
     object_id: str | None = None
+    turn_id: str | None = None
     strategy: str = "recent_n"
     max_context_messages: int = 40
     token_budget: int | None = None
@@ -44,6 +45,7 @@ def build_context(payload: ContextBuildPayload, request: Request) -> dict[str, A
             model_instance_id=payload.model_instance_id,
             space_id=payload.space_id,
             object_id=payload.object_id,
+            turn_id=payload.turn_id,
             strategy=payload.strategy,
             max_context_messages=payload.max_context_messages,
             token_budget=payload.token_budget,

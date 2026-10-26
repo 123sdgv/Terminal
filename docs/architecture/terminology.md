@@ -28,6 +28,9 @@
 ### Runtime Role（运行角色）
 模型实例在一次调用或配置中的任务角色，例如 `main_chat`、`creative_assistant`、`html_code_helper`、`document_summary`、`search_compressor`、`title_generator`、`memory_candidate_generator`、`system_organizer`。Runtime Role 约束本轮行为，但不能提升 System Identity Type 的权限。
 
+### System Protocol（系统协议）
+由后端按版本生成并绑定 Hash 的模型调用上层协议，固定声明持久化身份、可见与不可见内容、同 Space/同 Turn 有效能力、正式写入和副作用闸门、跨模型摘要规则、Private Notebook 隔离与真实性要求。System Protocol 不是 Prompt 权限提升机制；用户可编辑的 `system_task_guidance` 只能作为版本化、同 Space、非权威的任务指导附加在强制协议之后，并必须在 Context Build Record 中冻结策略版本、Prompt 版本与内容 Hash。Root 指导不得向 Room 自动继承。
+
 ## 空间与内容
 
 ### Space（空间）
@@ -35,6 +38,9 @@
 
 ### Object（对象）
 Space 内被独立管理的具体工作对象，例如 OC、文档、HTML 项目、世界观或任务组。Object 必须隶属于一个 Space；对象级数据默认不得被其他对象读取。
+
+### Worldbook Entry（世界书条目）
+Room、Project 或 Object 所有的稳定背景规则条目。内容采用不可变版本，触发采用后端确定性关键词规则；实际进入模型上下文时必须由 Context Builder 冻结 entry/version、命中词、优先级、token 与内容 Hash。Worldbook Entry 不是公共核心长期记忆、Private Notebook 或权限主体，Root 不作为其 owner，也不得向 Room 自动继承。
 
 ### Memory Card（记忆卡片）
 Space/Object 局部记忆和公共核心长期记忆的最小正式卡片外壳。状态至少支持 `candidate`、`active`、`archived`、`deprecated`、`conflicted`。候选转正式必须经过 Pending Change 与用户确认。Private Notebook 不得简化成 Memory Card 集合。

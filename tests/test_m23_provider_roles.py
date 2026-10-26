@@ -19,6 +19,17 @@ def upgrade(tmp_path: Path) -> Settings:
     return settings
 
 
+def confirm_and_apply(client: TestClient, response) -> dict:
+    assert response.status_code == 200, response.text
+    pending_id = response.json()["pending_change"]["id"]
+    assert response.json()["pending_change"]["status"] == "awaiting_confirmation"
+    confirmed = client.post(f"/api/pending-changes/{pending_id}/confirm", json={})
+    assert confirmed.status_code == 200, confirmed.text
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    return applied.json()["pending_change"]["apply_result"]
+
+
 def test_m23_migration_seeds_provider_group_and_model_role_slots(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
@@ -55,7 +66,7 @@ def test_m23_provider_config_and_model_cache_do_not_store_secret_values(tmp_path
     client = TestClient(create_app(settings))
     group_id = client.get("/api/provider-groups").json()["provider_groups"][0]["id"]
 
-    created = client.post(
+    proposed = client.post(
         "/api/provider-configs",
         json={
             "provider_group_id": group_id,
@@ -66,21 +77,24 @@ def test_m23_provider_config_and_model_cache_do_not_store_secret_values(tmp_path
             "api_mode": "chat_completions",
             "supports_multiple_keys": True,
         },
+        headers={"X-Idempotency-Key": "m23-provider-config-create"},
     )
 
-    assert created.status_code == 200
-    provider_config = created.json()["provider_config"]
+    assert proposed.status_code == 200
+    assert client.get("/api/provider-configs").json()["provider_configs"] == []
+    provider_config = confirm_and_apply(client, proposed)["provider_config"]
     assert provider_config["enabled"] is True
     assert provider_config["supports_multiple_keys"] is True
     assert "secret" not in str(provider_config).lower()
 
-    cached = client.patch(
+    cache_proposal = client.patch(
         f"/api/provider-configs/{provider_config['id']}/model-cache",
         json={"models": [{"id": "gpt-test", "context_window": 128000}], "account_balance": {"status": "unknown"}},
+        headers={"X-Idempotency-Key": "m23-provider-cache-v1"},
     )
-
-    assert cached.status_code == 200
-    cached_config = cached.json()["provider_config"]
+    before_apply = client.get("/api/provider-configs").json()["provider_configs"][0]
+    assert before_apply["model_list_cache"] == []
+    cached_config = confirm_and_apply(client, cache_proposal)["provider_config"]
     assert cached_config["model_list_cache"] == [{"id": "gpt-test", "context_window": 128000}]
     assert cached_config["account_balance"] == {"status": "unknown"}
 
@@ -89,7 +103,7 @@ def test_m23_role_assignment_is_identity_safe_and_validates_core_binding(tmp_pat
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
 
-    model = client.post(
+    model_proposal = client.post(
         "/api/model-instances",
         json={
             "provider_name": "openrouter",
@@ -100,13 +114,14 @@ def test_m23_role_assignment_is_identity_safe_and_validates_core_binding(tmp_pat
             "runtime_role": "main_chat",
             "owner_scope_type": "global",
         },
+        headers={"X-Idempotency-Key": "m23-model-create-v1"},
     )
-    assert model.status_code == 200
-    model_id = model.json()["model_instance"]["id"]
+    model_id = confirm_and_apply(client, model_proposal)["model_instance"]["id"]
 
     bad = client.post(
         "/api/model-role-assignments",
         json={"role_key": "core_ai_claude", "model_instance_id": model_id},
+        headers={"X-Idempotency-Key": "m23-role-bad"},
     )
     assert bad.status_code == 400
     assert bad.json()["error"]["code"] == "PTA-M23-ASSIGN-1006"
@@ -114,9 +129,10 @@ def test_m23_role_assignment_is_identity_safe_and_validates_core_binding(tmp_pat
     good = client.post(
         "/api/model-role-assignments",
         json={"role_key": "core_ai_gpt", "model_instance_id": model_id, "metadata": {"reason": "m23 test"}},
+        headers={"X-Idempotency-Key": "m23-role-good"},
     )
-    assert good.status_code == 200
-    assignment = good.json()["model_role_assignment"]
+    assert client.get("/api/model-role-assignments").json()["model_role_assignments"] == []
+    assignment = confirm_and_apply(client, good)["model_role_assignment"]
     assert assignment["role_key"] == "core_ai_gpt"
     assert assignment["scope_type"] == "global"
     assert assignment["model_instance_id"] == model_id

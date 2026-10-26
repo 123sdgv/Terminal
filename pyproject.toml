@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "private-ai-terminal"
-version = "0.16.0"
-description = "Private AI Terminal v3.12 M23 provider role backend"
+version = "0.39.0"
+description = "Private AI Terminal v4.2 local private AI command center"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -13,6 +13,11 @@ dependencies = [
   "uvicorn>=0.27,<1.0",
   "pydantic-settings>=2.0,<3.0",
 ]
+
+[project.scripts]
+private-ai-gui = "private_ai_terminal.gui.launcher:main"
+private-ai-tui = "private_ai_terminal.tui.launcher:main"
+private-ai-ops = "private_ai_terminal.distribution.launcher:main"
 
 [project.optional-dependencies]
 dev = [
@@ -26,7 +31,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-private_ai_terminal = ["web/static/*.html", "web/static/*.css", "web/static/*.js"]
+private_ai_terminal = ["web/static/*.html", "web/static/*.css", "web/static/*.js", "web/static/modules/*.js"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

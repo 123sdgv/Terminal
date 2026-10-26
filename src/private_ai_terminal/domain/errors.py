@@ -14,6 +14,7 @@ class AppError(Exception):
     public_message: str
     status_code: int = 400
     details: dict[str, Any] | None = field(default=None)
+    recovery: dict[str, Any] | None = field(default=None)
 
     def __str__(self) -> str:
         return f"{self.code}: {self.public_message}"

@@ -1,13 +1,19 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
+param(
+    [ValidateSet("development", "production", "doctor")]
+    [string]$Mode = "development"
+)
+
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-if (-not (Test-Path ".venv\Scripts\python.exe")) {
-    throw "未找到虚拟环境。请先运行 run_backend_tests.ps1。"
+$Python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $Python)) {
+    throw "Project virtual environment was not found. Use the approved environment setup gate first."
 }
 
-& ".\.venv\Scripts\python.exe" -m uvicorn private_ai_terminal.main:app `
-    --app-dir src `
-    --host 127.0.0.1 `
-    --port 8000 `
-    --reload
+$env:PYTHONPATH = Join-Path $PSScriptRoot "src"
+& $Python -m private_ai_terminal.cli.launcher --mode $Mode
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}

@@ -18,7 +18,7 @@ from private_ai_terminal.services.conversation_service import ConversationServic
 from private_ai_terminal.services.database_service import DatabaseService
 from private_ai_terminal.services.model_instance_service import ModelInstanceService
 
-LATEST_M16 = "20260629_0022_m29_mcp_compat"
+LATEST_M16 = "20260801_0039_v42_worldbook_contracts"
 
 
 def make_settings(tmp_path: Path) -> Settings:
@@ -256,9 +256,15 @@ def test_compression_worker_api_routes(tmp_path: Path) -> None:
             "runtime_role": "title_generator",
             "task_type": "title_generation",
         },
+        headers={"X-Idempotency-Key": "m16-compression-config-v1"},
     )
     assert created.status_code == 200
-    config_id = created.json()["compression_config"]["id"]
+    pending_id = created.json()["pending_change"]["id"]
+    assert client.get("/api/compression-workers/configs").json()["compression_configs"] == []
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    config_id = applied.json()["pending_change"]["apply_result"]["compression_config"]["id"]
     run = client.post(
         f"/api/compression-workers/configs/{config_id}/run",
         json={"input_payload": {"text": "hello"}, "raw_output_text": json.dumps({"title": "Hello"})},

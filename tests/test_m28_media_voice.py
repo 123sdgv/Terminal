@@ -39,12 +39,22 @@ def create_core(settings: Settings) -> dict:
     )
 
 
+
+def create_project_via_permission(client: TestClient, payload: dict, key: str) -> dict:
+    proposed = client.post("/api/projects", json=payload, headers={"X-Idempotency-Key": key})
+    assert proposed.status_code == 200, proposed.text
+    pending_id = proposed.json()["pending_change"]["id"]
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    return applied.json()["pending_change"]["apply_result"]["project"]
+
 def test_m28_media_asset_task_confirm_canvas_and_output_asset(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
-    project = client.post("/api/projects", json={"name": "Media Project", "tool_settings": {"image_generation": True, "voice": True}}).json()["project"]
+    project = create_project_via_permission(client, {"name": "Media Project", "tool_settings": {"image_generation": True, "voice": True}}, "m28-project-v1")
 
-    config = client.post(
+    proposed = client.post(
         "/api/media-configs",
         json={
             "project_id": project["id"],
@@ -53,7 +63,14 @@ def test_m28_media_asset_task_confirm_canvas_and_output_asset(tmp_path: Path) ->
             "provider_name": "manual",
             "api_base_url": "",
         },
-    ).json()["media_tool_config"]
+        headers={"X-Idempotency-Key": "m28-media-config-v1"},
+    )
+    assert proposed.status_code == 200, proposed.text
+    pending_id = proposed.json()["pending_change"]["id"]
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    config = applied.json()["pending_change"]["apply_result"]["media_tool_config"]
     assert config["metadata"]["secret_values_stored"] is False
 
     asset_response = client.post(
@@ -221,14 +238,14 @@ def test_m28_shell_and_health_expose_media_status(tmp_path: Path) -> None:
     client = TestClient(create_app(settings))
 
     shell = client.get("/api/shell/bootstrap").json()
-    assert shell["shell"]["v312_media_voice"] == "implemented_in_m28"
+    assert shell["shell"]["v312_media_voice"] == "implemented_in_media01"
     assert shell["permission_status_summary"]["media_requires_confirmation"] is True
     assert shell["permission_status_summary"]["media_raw_binary_stored_in_database"] is False
-    assert shell["business_features"]["v312_media_context_source"] == "implemented_in_m28_media_assets_confirmed_or_enabled"
+    assert shell["business_features"]["v312_media_context_source"] == "implemented_in_media01_explicit_task_and_unified_receipt_grant"
 
     health = client.get("/health").json()
-    assert health["business_features"]["v312_media_tasks"] == "implemented_in_m28_confirmed_results_only"
-    assert health["business_features"]["v312_media_context_source"] == "implemented_in_m28_media_assets"
+    assert health["business_features"]["v312_media_tasks"] == "implemented_in_media01_trusted_provider_plus_legacy_registry"
+    assert health["business_features"]["v312_media_context_source"] == "implemented_in_media01_explicit_task_and_unified_receipt_grant"
 
 
 def test_m28_static_shell_contains_media_panel_markers() -> None:

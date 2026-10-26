@@ -1,0 +1,68 @@
+{
+  "schema_version": "v42-memory-recall-contract/v1",
+  "stage": "V42-BE-MEM-01-R1",
+  "migration": "20260731_0031_v42_memory_recall",
+  "principles": [
+    "permission_filter_before_scoring",
+    "filter_before_rank",
+    "record_before_send",
+    "derived_is_not_fact",
+    "manual_boost_never_bypasses_permission",
+    "formal_mutations_use_perm01_pending_and_scoped_idempotency"
+  ],
+  "tables": [
+    "memory_recall_configs",
+    "memory_recall_runs",
+    "memory_recall_candidates",
+    "future_hooks"
+  ],
+  "scoring_fields": [
+    "semantic_score",
+    "keyword_score",
+    "emotion_score",
+    "recency_score",
+    "importance_score",
+    "activation_score",
+    "edge_score",
+    "manual_boost",
+    "decay_penalty",
+    "permission_result",
+    "final_score",
+    "not_sent_reason"
+  ],
+  "first_stage_delivery": "title_summary_tags_source_reason",
+  "write_time_association_limit": 3,
+  "automatic_memory_merge": false,
+  "automatic_edge_creation": false,
+  "embedding_query_runtime": "not_implemented_honest_degradation",
+  "embedding_fallback": [
+    "keyword",
+    "title_summary",
+    "tags",
+    "recency",
+    "importance",
+    "activation",
+    "memory_edges"
+  ],
+  "timeline": "manual_derived_digest_with_source_snapshot_and_stale_state",
+  "future_hooks": "candidate_only_no_scheduler_notification_or_external_action",
+  "decay": "life_state_only_no_physical_delete",
+  "public_debug": "scope_checked_backend_json_contract",
+  "cross_room_access": "denied_before_content_return_or_mutation",
+  "external_model_memory": "persisted_owner_scope_and_allowed_memory_layers_required",
+  "frontend_modified": false,
+  "production_sidecar_enabled": false,
+  "formal_write_gateway": {
+    "gateway": "PERM-01 PendingChangeService",
+    "requires_idempotency": true,
+    "pending_actions": [
+      "memory_card.decay.recalculate",
+      "memory.timeline_digest.create",
+      "memory.timeline_digest.update",
+      "memory.timeline_digest.suppress",
+      "memory.future_hook.create",
+      "memory.future_hook.trigger_candidate"
+    ],
+    "no_database_mutation_before_confirmation": true
+  }
+}

@@ -8,8 +8,10 @@ from private_ai_terminal.api.config import Settings
 from private_ai_terminal.db.common import utc_now
 from private_ai_terminal.db.uow import SQLiteUnitOfWork
 from private_ai_terminal.domain.errors import AppError
+from private_ai_terminal.domain.request_context import RequestContext
 from private_ai_terminal.services.pending_change_service import PendingChangeService
 from private_ai_terminal.services.provider_gateway_service import ProviderGatewayService
+from private_ai_terminal.services.request_scope_service import RequestScopeService
 
 EXTERNAL_SYSTEM_IDENTITIES = {"room_external_model", "tool_model"}
 EXTERNAL_SCOPE_TYPES = {"app_room_scoped", "cabinet_scoped", "object_scoped", "one_turn_scoped", "tool_scoped"}
@@ -29,7 +31,15 @@ class ExternalApiConfigService:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
-    def propose_create_config(self, *, payload: dict[str, Any], actor_id: str | None = None, request_id: str | None = None) -> dict[str, Any]:
+    def propose_create_config(
+        self,
+        *,
+        payload: dict[str, Any],
+        actor_id: str | None = None,
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+        request_context: RequestContext | None = None,
+    ) -> dict[str, Any]:
         clean = self._validated_payload(payload, creating=True)
         return PendingChangeService(self._settings).propose_change(
             change_type="external_api_config.create",
@@ -39,11 +49,12 @@ class ExternalApiConfigService:
             scope_space_id=str(clean["space_id"]),
             actor_type="user" if actor_id else "system",
             actor_id=actor_id,
-            idempotency_key=payload.get("idempotency_key"),
+            idempotency_key=idempotency_key or payload.get("idempotency_key"),
             proposed_after=clean,
             apply_payload=clean,
-            metadata={"m15": True, "external_api_config_create": True},
+            metadata={"m15": True, "external_api_config_create": True, "formal_write_gateway": "perm01"},
             request_id=request_id,
+            request_context=request_context,
         )
 
     def propose_update_config(
@@ -53,8 +64,10 @@ class ExternalApiConfigService:
         patch: dict[str, Any],
         actor_id: str | None = None,
         request_id: str | None = None,
+        idempotency_key: str | None = None,
+        request_context: RequestContext | None = None,
     ) -> dict[str, Any]:
-        before = self.get_config(config_id)["external_api_config"]
+        before = self.get_config(config_id, request_context=request_context, mutation=True)["external_api_config"]
         clean = self._validated_patch(patch)
         proposed = {**before, **clean}
         return PendingChangeService(self._settings).propose_change(
@@ -65,12 +78,13 @@ class ExternalApiConfigService:
             scope_space_id=str(before["space_id"]),
             actor_type="user" if actor_id else "system",
             actor_id=actor_id,
-            idempotency_key=patch.get("idempotency_key"),
+            idempotency_key=idempotency_key or patch.get("idempotency_key"),
             before=before,
             proposed_after=proposed,
             apply_payload={"config_id": config_id, **clean},
-            metadata={"m15": True, "external_api_config_update": True},
+            metadata={"m15": True, "external_api_config_update": True, "formal_write_gateway": "perm01"},
             request_id=request_id,
+            request_context=request_context,
         )
 
     def propose_enabled(
@@ -80,10 +94,12 @@ class ExternalApiConfigService:
         enabled: bool,
         actor_id: str | None = None,
         request_id: str | None = None,
+        idempotency_key: str | None = None,
+        request_context: RequestContext | None = None,
     ) -> dict[str, Any]:
-        before = self.get_config(config_id)["external_api_config"]
+        before = self.get_config(config_id, request_context=request_context, mutation=True)["external_api_config"]
         change_type = "external_api_config.enable" if enabled else "external_api_config.disable"
-        operation = "external_api_config.enable" if enabled else "external_api_config.disable"
+        operation = change_type
         return PendingChangeService(self._settings).propose_change(
             change_type=change_type,
             target_type="external_api_configs",
@@ -92,11 +108,13 @@ class ExternalApiConfigService:
             scope_space_id=str(before["space_id"]),
             actor_type="user" if actor_id else "system",
             actor_id=actor_id,
+            idempotency_key=idempotency_key,
             before=before,
             proposed_after={**before, "enabled": enabled},
             apply_payload={"config_id": config_id, "enabled": enabled},
-            metadata={"m15": True, "external_api_config_enabled": enabled},
+            metadata={"m15": True, "external_api_config_enabled": enabled, "formal_write_gateway": "perm01"},
             request_id=request_id,
+            request_context=request_context,
         )
 
     def list_configs(
@@ -106,7 +124,11 @@ class ExternalApiConfigService:
         include_disabled: bool = False,
         system_identity_type: str | None = None,
         scope_type: str | None = None,
+        request_context: RequestContext | None = None,
     ) -> dict[str, Any]:
+        scope_service = RequestScopeService(self._settings)
+        if request_context is not None and space_id is not None:
+            scope_service.assert_space_access(request_context, space_id, mutation=False)
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.external_api_configs is not None
             configs = uow.external_api_configs.list(
@@ -116,24 +138,40 @@ class ExternalApiConfigService:
                 scope_type=scope_type,
             )
             uow.commit()
+        if request_context is not None and not request_context.is_root_scope:
+            visible = scope_service.visible_space_ids(request_context) or set()
+            configs = [row for row in configs if str(row.get("space_id") or "") in visible]
         return {"external_api_configs": configs}
 
-    def get_config(self, config_id: str) -> dict[str, Any]:
+    def get_config(
+        self,
+        config_id: str,
+        *,
+        request_context: RequestContext | None = None,
+        mutation: bool = False,
+    ) -> dict[str, Any]:
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.external_api_configs is not None
             config = uow.external_api_configs.get(config_id)
             uow.commit()
         if config is None:
             raise AppError("PTA-M15-CONFIG-0404", "External API config not found.", 404)
+        if request_context is not None:
+            RequestScopeService(self._settings).assert_space_access(
+                request_context, str(config["space_id"]), mutation=mutation
+            )
         return {"external_api_config": config}
 
-    def test_connection(self, *, config_id: str, request_id: str | None = None) -> dict[str, Any]:
-        with SQLiteUnitOfWork(self._settings.database_path) as uow:
-            assert uow.external_api_configs is not None
-            config = uow.external_api_configs.get(config_id)
-            uow.commit()
-        if config is None:
-            raise AppError("PTA-M15-CONFIG-0404", "External API config not found.", 404)
+    def test_connection(
+        self,
+        *,
+        config_id: str,
+        request_id: str | None = None,
+        request_context: RequestContext | None = None,
+    ) -> dict[str, Any]:
+        config = self.get_config(
+            config_id, request_context=request_context, mutation=True
+        )["external_api_config"]
         status = "failure"
         error_code = None
         output: dict[str, Any] = {}

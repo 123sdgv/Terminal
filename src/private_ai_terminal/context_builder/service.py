@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any
 
 from private_ai_terminal.api.config import Settings
@@ -17,14 +18,18 @@ from private_ai_terminal.db.common import to_json_text
 from private_ai_terminal.db.uow import SQLiteUnitOfWork
 from private_ai_terminal.domain.errors import AppError
 from private_ai_terminal.services.audit_log_service import AuditLogService
+from private_ai_terminal.services.capability_result_service import CapabilityResultService
 from private_ai_terminal.services.external_model_scope_service import ExternalModelScopeService
 from private_ai_terminal.services.memory_service import MemoryService
+from private_ai_terminal.services.memory_recall_service import MemoryRecallService
 from private_ai_terminal.services.model_instance_service import CORE_AI_BINDINGS, ModelInstanceService
 from private_ai_terminal.services.mcp_service import MCPService
 from private_ai_terminal.services.policy_service import PolicyService
 from private_ai_terminal.services.private_notebook_service import PrivateNotebookService
 from private_ai_terminal.services.public_memory_service import PublicMemoryService
 from private_ai_terminal.services.reference_bridge_service import ReferenceBridgeService
+from private_ai_terminal.services.system_protocol_service import SystemProtocolService
+from private_ai_terminal.services.worldbook_service import WorldbookService
 
 ROLE_PRIORITY = {"system": 0, "user": 10, "assistant": 20, "summary": 30, "tool": 40}
 
@@ -64,6 +69,14 @@ class ContextBuilderService:
             raise AppError("PTA-CONTEXT-0500", "Context build failed.", 500, details={"reason": str(exc)[:120]}) from exc
 
     def get_record(self, record_id: str) -> dict[str, Any]:
+        """Return the user-visible CTX receipt without protected source bodies."""
+
+        record = self.get_internal_record(record_id)
+        return self._public_record(record)
+
+    def get_internal_record(self, record_id: str) -> dict[str, Any]:
+        """Load the immutable raw record for trusted backend-only workflows."""
+
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.context_builds is not None
             record = uow.context_builds.get_record(record_id)
@@ -74,6 +87,51 @@ class ContextBuilderService:
         if record is None:
             raise AppError("PTA-CONTEXT-0404", "Context build record not found.", 404)
         return record
+
+    @classmethod
+    def _public_record(cls, record: dict[str, Any]) -> dict[str, Any]:
+        # V42-BE-SEC-01: snapshot and resolved provider messages are protected
+        # forensic storage. The public CTX view is reconstructed from filtered items.
+        public_record = dict(record)
+        metadata = dict(public_record.get("metadata") or {})
+        public_record["context_badge_summary"] = dict(metadata.get("context_badge_summary") or {})
+        public_record["items"] = [cls._public_item(item) for item in public_record.get("items") or []]
+        public_record["source_statuses"] = [dict(item) for item in public_record.get("source_statuses") or []]
+        public_record.pop("snapshot", None)
+        public_record.pop("plan", None)
+        public_record.pop("resolved_context", None)
+        public_record["protected_detail_sections"] = ["snapshot", "plan", "resolved_context"]
+        return public_record
+
+    @staticmethod
+    def _public_item(item: dict[str, Any]) -> dict[str, Any]:
+        if str(item.get("source_type")) != "private_notebook":
+            return dict(item)
+
+        metadata = dict(item.get("metadata") or {})
+        block_ids = metadata.get("block_ids") or []
+        safe_metadata = {
+            "owner_core_ai_type": metadata.get("owner_core_ai_type"),
+            "source_type": "private_notebook",
+            "delivery_mode": metadata.get("delivery_mode"),
+            "send_granularity": metadata.get("send_granularity"),
+            "reference_count": len(block_ids),
+            "full_page_content_sent": bool(metadata.get("full_page_content_sent", False)),
+            "full_notebook_sent": bool(metadata.get("full_notebook_sent", False)),
+        }
+        return {
+            "id": item.get("id"),
+            "context_build_record_id": item.get("context_build_record_id"),
+            "item_type": item.get("item_type"),
+            "source_type": "private_notebook",
+            "included": bool(item.get("included")),
+            "excluded_reason": item.get("excluded_reason") or "",
+            "token_estimate": int(item.get("token_estimate") or 0),
+            "sort_order": int(item.get("sort_order") or 0),
+            "created_at": item.get("created_at"),
+            "content_redacted": True,
+            "metadata": safe_metadata,
+        }
 
     def _build_checked(
         self,
@@ -87,6 +145,7 @@ class ContextBuilderService:
         branch_id = str(branch["id"])
         space_id = request.space_id or str(conversation["space_id"])
         resolved_object_id = request.object_id or self._resolve_object_id(space_id)
+        resolved_turn_id = (request.turn_id or str(request.metadata.get("turn_id") or "")).strip() or None
         memory_mode = self._resolve_memory_mode(request, space_id)
         source_statuses = self._resolve_source_statuses(
             model_instance=model_instance,
@@ -121,15 +180,25 @@ class ContextBuilderService:
                 error_code="PTA-CONTEXT-1004",
                 error_message="Required context source is unavailable.",
             )
-        system_item = self._system_identity_item(model_instance)
+        system_item = self._system_protocol_item(
+            model_instance=model_instance,
+            space_id=space_id,
+            object_id=resolved_object_id,
+            turn_id=resolved_turn_id,
+            prompt_key=request.metadata.get("system_prompt_key"),
+        )
+        query = self._public_memory_query(path_messages, request)
         memory_items = self._memory_items(
+            query=query,
+            model_instance=model_instance,
             space_id=space_id,
             object_id=resolved_object_id,
             memory_mode=memory_mode,
             requested_sources=requested_sources,
             full_card_ids=set(request.metadata.get("memory_full_card_ids") or []),
+            request_id=request.request_id,
+            limit=int(request.metadata.get("local_memory_limit") or 16),
         )
-        query = self._public_memory_query(path_messages, request)
         public_memory_items = self._public_memory_items(
             query=query,
             model_instance=model_instance,
@@ -173,9 +242,20 @@ class ContextBuilderService:
             requested_file_ids=list(request.metadata.get("project_file_ids") or []),
             limit=int(request.metadata.get("project_file_limit") or 5),
         )
+        capability_result_items = self._capability_result_items(
+            space_id=space_id,
+            turn_id=resolved_turn_id,
+            model_instance=model_instance,
+            requested_sources=requested_sources,
+            requested_result_ids=list(request.metadata.get("capability_result_ids") or []),
+            limit=int(request.metadata.get("capability_result_limit") or 20),
+        )
         python_sandbox_items = self._python_sandbox_items(
             conversation_id=request.conversation_id,
             project_id=request.metadata.get("project_id"),
+            space_id=space_id,
+            turn_id=resolved_turn_id,
+            model_instance=model_instance,
             requested_sources=requested_sources,
             requested_job_ids=list(request.metadata.get("python_sandbox_job_ids") or []),
             limit=int(request.metadata.get("python_sandbox_limit") or 5),
@@ -183,6 +263,9 @@ class ContextBuilderService:
         web_search_items = self._web_search_items(
             conversation_id=request.conversation_id,
             project_id=request.metadata.get("project_id"),
+            space_id=space_id,
+            turn_id=resolved_turn_id,
+            model_instance=model_instance,
             requested_sources=requested_sources,
             requested_run_ids=list(request.metadata.get("search_run_ids") or []),
             limit=int(request.metadata.get("search_evidence_limit") or 5),
@@ -190,17 +273,30 @@ class ContextBuilderService:
         media_asset_items = self._media_asset_items(
             conversation_id=request.conversation_id,
             project_id=request.metadata.get("project_id"),
+            space_id=space_id,
+            turn_id=resolved_turn_id,
+            model_instance=model_instance,
             requested_sources=requested_sources,
             requested_asset_ids=list(request.metadata.get("media_asset_ids") or []),
             requested_task_ids=list(request.metadata.get("media_task_ids") or []),
             limit=int(request.metadata.get("media_asset_limit") or 5),
         )
         mcp_tool_result_items = self._mcp_tool_result_items(
-            conversation_id=request.conversation_id,
-            project_id=request.metadata.get("project_id"),
+            space_id=space_id,
+            turn_id=resolved_turn_id,
+            model_instance=model_instance,
             requested_sources=requested_sources,
             requested_invocation_ids=list(request.metadata.get("mcp_tool_invocation_ids") or []),
             limit=int(request.metadata.get("mcp_tool_result_limit") or 5),
+        )
+        cli_tool_result_items = self._cli_tool_result_items(
+            conversation_id=request.conversation_id,
+            space_id=space_id,
+            turn_id=resolved_turn_id,
+            model_instance=model_instance,
+            requested_sources=requested_sources,
+            requested_task_ids=list(request.metadata.get("cli_orchestrator_task_ids") or []),
+            limit=int(request.metadata.get("cli_tool_result_limit") or 5),
         )
         state_digest_items = self._state_digest_items(
             space_id=space_id,
@@ -216,19 +312,30 @@ class ContextBuilderService:
             requested_note_ids=list(request.metadata.get("corridor_note_ids") or []),
             limit=int(request.metadata.get("corridor_note_limit") or 7),
         )
+        worldbook_items = self._worldbook_items(
+            conversation_id=request.conversation_id,
+            space_id=space_id,
+            object_id=resolved_object_id,
+            project_id=request.metadata.get("project_id"),
+            query=str(request.metadata.get("worldbook_query") or query),
+            requested_sources=requested_sources,
+        )
         message_items = self._message_items(path_messages, model_instance)
         memory_like_items = [
             *memory_items,
+            *worldbook_items,
             *public_memory_items,
             *private_notebook_items,
             *reference_bridge_items,
             *compression_items,
             *model_switch_summary_items,
             *project_file_items,
+            *capability_result_items,
             *python_sandbox_items,
             *web_search_items,
             *media_asset_items,
             *mcp_tool_result_items,
+            *cli_tool_result_items,
             *state_digest_items,
             *corridor_note_items,
         ]
@@ -251,6 +358,7 @@ class ContextBuilderService:
             "conversation_id": request.conversation_id,
             "branch_id": branch_id,
             "trigger_message_id": request.trigger_message_id,
+            "turn_id": resolved_turn_id,
             "model_instance": self._model_snapshot(model_instance),
             "source_statuses": source_statuses,
             "items": self._snapshot_items(all_items),
@@ -259,15 +367,22 @@ class ContextBuilderService:
             "strategy": request.strategy,
             "max_context_messages": request.max_context_messages,
             "token_budget": request.token_budget,
+            "turn_id": resolved_turn_id,
             "requested_sources": list(requested_sources),
             "required_sources": list(required_sources),
             "included_item_refs": [item["item_ref"] for item in selected_items],
             "excluded_item_refs": [item["item_ref"] for item in excluded_items],
+            "system_protocol_policy_version": system_item["metadata"]["system_protocol_policy_version"],
+            "system_protocol_sha256": system_item["metadata"]["system_protocol_sha256"],
+            "system_prompt_version_id": (
+                (system_item["metadata"].get("prompt_binding") or {}).get("prompt_version_id")
+            ),
         }
         resolved_context = {
             "messages_for_provider": messages_for_provider,
             "included_count": len(included_items),
             "excluded_count": len(excluded_items),
+            "system_protocol_sha256": system_item["metadata"]["system_protocol_sha256"],
         }
         snapshot_hash = self._hash(snapshot)
         plan_hash = self._hash(plan)
@@ -334,6 +449,44 @@ class ContextBuilderService:
                 metadata={"snapshot_hash": snapshot_hash, "plan_hash": plan_hash},
             )
             included_memory = [item for item in included_items if item["item_type"] == "memory_card"]
+            recall_run_ids = {
+                str(item.get("metadata", {}).get("recall_run_id"))
+                for item in memory_items
+                if item.get("metadata", {}).get("recall_run_id")
+            }
+            if recall_run_ids:
+                assert uow.memory_recall is not None
+                assert uow.alive_memory is not None
+                for recall_run_id in recall_run_ids:
+                    included_ids = [
+                        str(item["source_id"])
+                        for item in included_memory
+                        if str(item.get("metadata", {}).get("recall_run_id") or "") == recall_run_id
+                    ]
+                    recall_run = uow.memory_recall.bind_context(
+                        recall_run_id,
+                        record_id,
+                        included_memory_ids=included_ids,
+                    )
+                    for candidate in uow.memory_recall.list_candidates(recall_run_id):
+                        if not candidate["sent"] or not candidate.get("memory_card_id"):
+                            continue
+                        uow.alive_memory.log_activation(
+                            memory_id=str(candidate["memory_card_id"]),
+                            activation_type="sent_to_context",
+                            sent_granularity=str(candidate.get("delivery_granularity") or "summary"),
+                            recall_reason={
+                                "recall_run_id": recall_run_id,
+                                "rank": candidate.get("rank"),
+                                "scoring_breakdown": candidate.get("scoring_breakdown"),
+                                "activation_is_truth_signal": False,
+                            },
+                            context_build_record_id=record_id,
+                            model_instance_id=str(recall_run["model_instance_id"]),
+                            core_ai_binding=recall_run.get("core_ai_binding"),
+                            space_id=recall_run.get("space_id"),
+                            object_id=recall_run.get("object_id"),
+                        )
             if included_memory:
                 uow.audit_logs.insert_event(
                     log_type="memory_access_log",
@@ -473,9 +626,14 @@ class ContextBuilderService:
                 parent_messages = self._collect_branch_path_messages(uow, parent_branch)
                 forked_from_message_id = branch.get("forked_from_message_id")
                 if forked_from_message_id:
+                    forked_from_version_id = branch.get("forked_from_version_id")
                     for message in parent_messages:
-                        messages.append(message)
-                        if message["id"] == forked_from_message_id:
+                        selected_message = dict(message)
+                        if str(message["id"]) == str(forked_from_message_id) and forked_from_version_id:
+                            selected_message["active_version_id"] = str(forked_from_version_id)
+                            selected_message["branch_frozen_version_id"] = str(forked_from_version_id)
+                        messages.append(selected_message)
+                        if str(message["id"]) == str(forked_from_message_id):
                             break
                 else:
                     messages.extend(parent_messages)
@@ -528,6 +686,11 @@ class ContextBuilderService:
                 available = False
                 status = "permission_denied"
                 reason = "Compression workers cannot recursively read compression_layer context."
+            elif source_requested and source == "cli_tool_results" and identity_type != "core_ai":
+                allowed = False
+                available = False
+                status = "permission_denied"
+                reason = "Only Core AI identities may receive an explicitly granted CLI result in M35."
             elif source_requested and source in {"public_core_memory", "private_notebook", "model_switch_summary", "corridor_notes"} and identity_type != "core_ai":
                 allowed = False
                 available = False
@@ -560,88 +723,140 @@ class ContextBuilderService:
             )
         return statuses
 
-    def _system_identity_item(self, model_instance: dict[str, Any]) -> dict[str, Any]:
-        content = (
-            "System identity: "
-            f"system_identity_type={model_instance['system_identity_type']}; "
-            f"core_ai_binding={model_instance.get('core_ai_binding') or 'none'}; "
-            f"runtime_role={model_instance['runtime_role']}; "
-            "identity is determined only by explicit binding, never by model name."
+    def _system_protocol_item(
+        self,
+        *,
+        model_instance: dict[str, Any],
+        space_id: str,
+        object_id: str | None,
+        turn_id: str | None,
+        prompt_key: Any,
+    ) -> dict[str, Any]:
+        resolved = SystemProtocolService(self._settings).resolve(
+            model_instance=model_instance,
+            space_id=space_id,
+            object_id=object_id,
+            turn_id=turn_id,
+            prompt_key=str(prompt_key or "").strip() or None,
         )
+        prompt_binding = resolved.get("prompt_binding")
+        source_version_id = (
+            str(prompt_binding["prompt_version_id"])
+            if isinstance(prompt_binding, dict)
+            else str(resolved["policy_version"])
+        )
+        metadata = {
+            "source": "system_identity",
+            "system_protocol_policy_version": resolved["policy_version"],
+            "system_protocol_sha256": resolved["protocol_sha256"],
+            "content_sha256": resolved["content_sha256"],
+            "authority_grant": False,
+            "capability_resolution": resolved["capability_resolution"],
+            "capability_snapshot_hash": resolved["capability_snapshot_hash"],
+            "effective_capability_keys": list(resolved["effective_capability_keys"]),
+            "prompt_binding": prompt_binding,
+            "protected_client_fields_ignored": list(resolved["protected_client_fields_ignored"]),
+        }
+        content = str(resolved["content"])
         return {
             "item_ref": "system_identity",
             "item_type": "system_identity",
             "source_type": "system_identity",
             "source_id": str(model_instance["id"]),
-            "source_version_id": None,
+            "source_version_id": source_version_id,
             "role": "system",
             "author_type": "system",
             "author_model_instance_id": str(model_instance["id"]),
             "content_snapshot": content,
-            "content_hash": self._hash_text(content),
+            "content_hash": str(resolved["content_sha256"]),
             "token_estimate": self._estimate_tokens(content),
             "priority": 0,
             "included": True,
             "excluded_reason": "",
             "sort_order": 0,
-            "metadata": {"source": "system_identity"},
+            "metadata": metadata,
         }
 
     def _memory_items(
         self,
         *,
+        query: str,
+        model_instance: dict[str, Any],
         space_id: str | None,
         object_id: str | None,
         memory_mode: int,
         requested_sources: tuple[str, ...],
         full_card_ids: set[str],
+        request_id: str | None,
+        limit: int,
     ) -> list[dict[str, Any]]:
         if memory_mode <= 0 or not ({"space_memory", "object_memory"} & set(requested_sources)):
             return []
         try:
-            payload = MemoryService(self._settings).context_cards_for_scope(
+            payload = MemoryRecallService(self._settings).recall(
+                query=query,
+                model_instance_id=str(model_instance["id"]),
                 space_id=space_id,
                 object_id=object_id,
                 memory_mode=memory_mode,
+                limit=max(1, min(limit, 100)),
+                manual_memory_ids=list(full_card_ids),
+                request_id=request_id,
+                purpose="context_builder_local_memory",
+                include_public_core=False,
             )
         except AppError:
             return []
         items: list[dict[str, Any]] = []
-        for index, card in enumerate(payload["cards"], start=1):
-            source_type = "object_memory" if card["owner_scope"] == "object" else "space_memory"
+        for index, result in enumerate(payload.get("results") or [], start=1):
+            source_type = str(result.get("source_layer") or "space_memory")
             if source_type not in requested_sources:
                 continue
-            delivery_mode = "full_content" if str(card["id"]) in full_card_ids else "summary_only"
-            content = self._memory_content(card, delivery_mode=delivery_mode)
+            card_id = str(result["memory_card_id"])
+            delivery_mode = "full_content" if card_id in full_card_ids else "summary_only"
+            if delivery_mode == "full_content":
+                try:
+                    card = MemoryService(self._settings).get_card(card_id)
+                    content = self._memory_content(card, delivery_mode=delivery_mode)
+                except AppError:
+                    content = f"Memory: {result.get('title') or ''}\nSummary: {result.get('summary') or ''}"
+                    delivery_mode = "summary_only"
+            else:
+                content = f"Memory: {result.get('title') or ''}\nSummary: {result.get('summary') or ''}\nFull content: not sent; summary_only mode."
             items.append(
                 {
-                    "item_ref": f"memory:{card['id']}:{delivery_mode}",
+                    "item_ref": f"memory:{card_id}:{delivery_mode}",
                     "item_type": "memory_card",
                     "source_type": source_type,
-                    "source_id": str(card["id"]),
-                    "source_version_id": str(card.get("version") or 1),
+                    "source_id": card_id,
+                    "source_version_id": str(result.get("memory_card_version") or 1),
                     "role": "system",
                     "author_type": "system",
                     "author_model_instance_id": None,
                     "content_snapshot": content,
                     "content_hash": self._hash_text(content),
                     "token_estimate": self._estimate_tokens(content),
-                    "priority": int(card.get("priority") or 10),
+                    "priority": max(1, 30 - int(result.get("rank") or index)),
                     "included": True,
                     "excluded_reason": "",
                     "sort_order": 5 + index,
                     "metadata": {
                         "source": source_type,
-                        "memory_card_id": card["id"],
-                        "owner_scope": card["owner_scope"],
-                        "owner_space_id": card.get("owner_space_id"),
-                        "owner_object_id": card.get("owner_object_id"),
-                        "memory_status": card["status"],
+                        "memory_card_id": card_id,
+                        "owner_scope": "object" if source_type == "object_memory" else "space",
+                        "memory_status": result.get("memory_life_state"),
                         "delivery_mode": delivery_mode,
                         "title_sent": True,
                         "summary_sent": True,
                         "full_content_sent": delivery_mode == "full_content",
                         "candidate_excluded_by_backend": False,
+                        "recall_run_id": payload.get("recall_run_id"),
+                        "recall_rank": result.get("rank"),
+                        "recall_channels": result.get("recall_channels") or [],
+                        "scoring_breakdown": result.get("scoring_breakdown") or {},
+                        "degraded": payload.get("degraded"),
+                        "degradation_reasons": payload.get("degradation_reasons") or [],
+                        "used_degradation_chain": result.get("used_degradation_chain"),
                     },
                 }
             )
@@ -1066,22 +1281,164 @@ class ContextBuilderService:
             )
         return result
 
+    def _worldbook_items(
+        self,
+        *,
+        conversation_id: str,
+        space_id: str | None,
+        object_id: str | None,
+        project_id: str | None,
+        query: str,
+        requested_sources: tuple[str, ...],
+    ) -> list[dict[str, Any]]:
+        if "worldbook" not in requested_sources:
+            return []
+        entries = WorldbookService(self._settings).resolve_context_entries(
+            conversation_id=conversation_id,
+            space_id=space_id,
+            object_id=object_id,
+            requested_project_id=str(project_id) if project_id else None,
+            query=query,
+        )
+        items: list[dict[str, Any]] = []
+        for index, entry in enumerate(entries, start=1):
+            version = dict(entry["active_version"])
+            header = (
+                f"Worldbook rule: {entry['title']}\n"
+                f"Owner: {entry['owner_type']}:{entry['owner_id']}; "
+                f"version={version['version_number']}; "
+                f"triggered_keywords={', '.join(entry.get('triggered_keywords') or [])}.\n"
+            )
+            raw_content = header + str(version["content_text"])
+            token_budget = int(entry["token_budget"])
+            max_chars = max(1, token_budget * 4)
+            content = raw_content[:max_chars]
+            truncated = len(content) < len(raw_content)
+            token_estimate = self._estimate_tokens(content)
+            items.append(
+                {
+                    "item_ref": f"worldbook:{entry['id']}:{version['id']}",
+                    "item_type": "worldbook_entry",
+                    "source_type": "worldbook",
+                    "source_id": str(entry["id"]),
+                    "source_version_id": str(version["id"]),
+                    "role": "system",
+                    "author_type": "system",
+                    "author_model_instance_id": None,
+                    "content_snapshot": content,
+                    "content_hash": self._hash_text(content),
+                    "token_estimate": token_estimate,
+                    "priority": 7 + index,
+                    "included": True,
+                    "excluded_reason": "",
+                    "sort_order": 7 + index,
+                    "metadata": {
+                        "source": "worldbook",
+                        "worldbook_entry_id": str(entry["id"]),
+                        "worldbook_version_id": str(version["id"]),
+                        "version_number": int(version["version_number"]),
+                        "owner_type": str(entry["owner_type"]),
+                        "owner_id": str(entry["owner_id"]),
+                        "triggered_keywords": list(entry.get("triggered_keywords") or []),
+                        "priority": int(entry["priority"]),
+                        "token_budget": token_budget,
+                        "token_count": token_estimate,
+                        "content_hash": str(version["content_hash"]),
+                        "content_truncated_to_entry_budget": truncated,
+                        "matching_rule": "unicode_casefold_substring",
+                        "deterministic_trigger_rule": "unicode_casefold_substring",
+                    },
+                }
+            )
+        return items
+
+
+    def _capability_result_items(
+        self,
+        *,
+        space_id: str,
+        turn_id: str | None,
+        model_instance: dict[str, Any],
+        requested_sources: tuple[str, ...],
+        requested_result_ids: list[str],
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        if "tool_results" not in requested_sources or not turn_id or not requested_result_ids:
+            return []
+        results = CapabilityResultService(self._settings).list_explicit_for_context(
+            result_ids=requested_result_ids,
+            space_id=space_id,
+            turn_id=turn_id,
+            model_instance_id=str(model_instance["id"]),
+            limit=limit,
+        )
+        items: list[dict[str, Any]] = []
+        for index, result in enumerate(results, start=1):
+            expected_hash = self._hash({"text": str(result.get("context_text") or ""), "context": dict(result.get("context") or {})})
+            if expected_hash != result.get("context_hash"):
+                raise AppError(
+                    "PTA-CTX-RESULT-0500",
+                    "Frozen capability context result hash mismatch.",
+                    500,
+                    details={"result_id": result.get("id")},
+                )
+            content = str(result.get("context_text") or "")
+            items.append(
+                {
+                    "item_ref": f"tool_results:{result['id']}",
+                    "item_type": "capability_tool_result",
+                    "source_type": "tool_results",
+                    "source_id": str(result["id"]),
+                    "source_version_id": str(result.get("source_version_id") or result["capability_invocation_id"]),
+                    "role": "tool",
+                    "author_type": "capability_runtime",
+                    "author_model_instance_id": result.get("model_instance_id"),
+                    "content_snapshot": content,
+                    "content_hash": self._hash_text(content),
+                    "token_estimate": self._estimate_tokens(content),
+                    "priority": 29 + index,
+                    "included": True,
+                    "excluded_reason": "",
+                    "sort_order": 29 + index,
+                    "metadata": {
+                        "source": "tool_results",
+                        "capability_context_result_id": result["id"],
+                        "capability_invocation_id": result["capability_invocation_id"],
+                        "capability_key": result["capability_key"],
+                        "source_type_original": result["source_type"],
+                        "source_id_original": result["source_id"],
+                        "space_id": result["space_id"],
+                        "turn_id": result["turn_id"],
+                        "context_status": result["context_status"],
+                        "invocation_status": result["invocation_status"],
+                        "context_hash": result["context_hash"],
+                        "invocation_input_hash": result.get("invocation_input_hash"),
+                        "invocation_output_hash": result.get("invocation_output_hash"),
+                        "explicit_result_selection": True,
+                        "permission_grant": False,
+                    },
+                }
+            )
+        return items
+
 
     def _mcp_tool_result_items(
         self,
         *,
-        conversation_id: str,
-        project_id: str | None,
+        space_id: str,
+        turn_id: str | None,
+        model_instance: dict[str, Any],
         requested_sources: tuple[str, ...],
         requested_invocation_ids: list[str],
         limit: int,
     ) -> list[dict[str, Any]]:
-        if "mcp_tool_results" not in requested_sources:
+        if "mcp_tool_results" not in requested_sources or not turn_id or not requested_invocation_ids:
             return []
         try:
             invocations = MCPService(self._settings).context_invocations(
-                project_id=project_id,
-                conversation_id=conversation_id,
+                space_id=space_id,
+                turn_id=turn_id,
+                model_instance_id=str(model_instance["id"]),
                 invocation_ids=requested_invocation_ids,
                 limit=limit,
             )
@@ -1090,23 +1447,26 @@ class ContextBuilderService:
         items: list[dict[str, Any]] = []
         for index, invocation in enumerate(invocations, start=1):
             invocation_id = str(invocation["id"])
-            content = (
-                f"MCP tool result: {invocation['tool_name']}\n"
-                f"Status: {invocation['status']}; confirmed_by_user={invocation['confirmed_by_user']}\n"
-                f"Result: {invocation.get('result_text') or ''}\n"
-                "Boundary: MCP tool output does not grant extra file, memory, Notebook, Project, or OS permissions. "
-                "Only this confirmed result text entered context."
-            )
+            result = dict(invocation.get("capability_context_result") or {})
+            content = str(result.get("context_text") or "")
+            expected_hash = self._hash({"text": content, "context": dict(result.get("context") or {})})
+            if expected_hash != result.get("context_hash"):
+                raise AppError(
+                    "PTA-MCP-RUNNER-0500",
+                    "Frozen MCP context result hash mismatch.",
+                    500,
+                    details={"mcp_tool_invocation_id": invocation_id},
+                )
             items.append(
                 {
                     "item_ref": f"mcp_tool_results:{invocation_id}",
                     "item_type": "mcp_tool_result",
                     "source_type": "mcp_tool_results",
                     "source_id": invocation_id,
-                    "source_version_id": None,
+                    "source_version_id": str(result.get("capability_invocation_id") or ""),
                     "role": "tool",
-                    "author_type": "tool",
-                    "author_model_instance_id": None,
+                    "author_type": "capability_runtime",
+                    "author_model_instance_id": result.get("model_instance_id"),
                     "content_snapshot": content,
                     "content_hash": self._hash_text(content),
                     "token_estimate": self._estimate_tokens(content),
@@ -1119,6 +1479,105 @@ class ContextBuilderService:
                         "mcp_tool_invocation_id": invocation_id,
                         "server_id": invocation.get("server_id"),
                         "tool_name": invocation.get("tool_name"),
+                        "execution_mode": invocation.get("execution_mode"),
+                        "capability_context_result_id": result.get("id"),
+                        "capability_invocation_id": result.get("capability_invocation_id"),
+                        "context_hash": result.get("context_hash"),
+                        "runner_request_hash": invocation.get("runner_request_hash"),
+                        "runner_response_hash": invocation.get("runner_response_hash"),
+                        "transport_protocol_version": invocation.get("transport_protocol_version"),
+                        "explicit_result_selection": True,
+                        "requires_user_confirmation": True,
+                        "permission_grant": False,
+                    },
+                }
+            )
+        return items
+
+    def _cli_tool_result_items(
+        self,
+        *,
+        conversation_id: str,
+        space_id: str,
+        turn_id: str | None,
+        model_instance: dict[str, Any],
+        requested_sources: tuple[str, ...],
+        requested_task_ids: list[str],
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        if "cli_tool_results" not in requested_sources or not requested_task_ids or not turn_id:
+            return []
+        core_binding = str(model_instance.get("core_ai_binding") or "")
+        if str(model_instance.get("system_identity_type") or "") != "core_ai" or not core_binding:
+            return []
+        with SQLiteUnitOfWork(self._settings.database_path) as uow:
+            assert uow.cli_orchestrator_tasks is not None
+            assert uow.cli_runs is not None
+            tasks = uow.cli_orchestrator_tasks.list_granted_for_context(
+                conversation_id=conversation_id,
+                core_ai_binding=core_binding,
+                task_ids=requested_task_ids,
+                limit=limit,
+            )
+            selected: list[tuple[dict[str, Any], dict[str, Any]]] = []
+            result_ids: list[str] = []
+            for task in tasks:
+                run_id = task.get("cli_run_id")
+                if not run_id:
+                    continue
+                run = uow.cli_runs.get(str(run_id))
+                if run is None or run.get("status") != "completed" or not run.get("capability_context_result_id"):
+                    continue
+                selected.append((task, run))
+                result_ids.append(str(run["capability_context_result_id"]))
+            uow.commit()
+        frozen = CapabilityResultService(self._settings).list_explicit_for_context(
+            result_ids=result_ids,
+            space_id=space_id,
+            turn_id=turn_id,
+            model_instance_id=str(model_instance["id"]),
+            limit=limit,
+        )
+        by_id = {str(item["id"]): item for item in frozen}
+        items: list[dict[str, Any]] = []
+        for index, (task, run) in enumerate(selected, start=1):
+            result = by_id.get(str(run["capability_context_result_id"]))
+            if result is None:
+                continue
+            expected_hash = self._hash(
+                {"text": str(result.get("context_text") or ""), "context": dict(result.get("context") or {})}
+            )
+            if expected_hash != result.get("context_hash"):
+                raise AppError("PTA-CTX-RESULT-0500", "Frozen CLI capability result hash mismatch.", 500)
+            content = str(result.get("context_text") or "")
+            items.append(
+                {
+                    "item_ref": f"cli_tool_results:{task['id']}",
+                    "item_type": "cli_tool_result",
+                    "source_type": "cli_tool_results",
+                    "source_id": str(task["id"]),
+                    "source_version_id": str(result["id"]),
+                    "role": "tool",
+                    "author_type": "capability_runtime",
+                    "author_model_instance_id": result.get("model_instance_id"),
+                    "content_snapshot": content,
+                    "content_hash": self._hash_text(content),
+                    "token_estimate": self._estimate_tokens(content),
+                    "priority": 32 + index,
+                    "included": True,
+                    "excluded_reason": "",
+                    "sort_order": 32 + index,
+                    "metadata": {
+                        "source": "cli_tool_results",
+                        "compatibility_alias_for": "tool_results",
+                        "cli_orchestrator_task_id": task["id"],
+                        "cli_run_id": run["id"],
+                        "capability_context_result_id": result["id"],
+                        "capability_invocation_id": result["capability_invocation_id"],
+                        "capability_key": result["capability_key"],
+                        "context_hash": result["context_hash"],
+                        "result_context_status": result["context_status"],
+                        "explicit_result_selection": True,
                         "requires_user_confirmation": True,
                         "permission_grant": False,
                     },
@@ -1131,6 +1590,9 @@ class ContextBuilderService:
         *,
         conversation_id: str,
         project_id: str | None,
+        space_id: str,
+        turn_id: str | None,
+        model_instance: dict[str, Any],
         requested_sources: tuple[str, ...],
         requested_asset_ids: list[str],
         requested_task_ids: list[str],
@@ -1142,20 +1604,21 @@ class ContextBuilderService:
             assert uow.media_assets is not None
             assert uow.media_tasks is not None
             assets: list[dict[str, Any]] = []
-            task_assets: list[dict[str, Any]] = []
+            legacy_task_assets: list[tuple[dict[str, Any], dict[str, Any]]] = []
+            trusted_tasks: list[dict[str, Any]] = []
             if requested_asset_ids:
                 for asset_id in requested_asset_ids[: max(1, min(limit, 20))]:
                     asset = uow.media_assets.get(str(asset_id))
-                    if asset is not None and (asset.get("context_enabled") is True or asset_id in requested_asset_ids):
+                    if asset is None:
+                        continue
+                    owns_conversation = str(asset.get("conversation_id") or "") == conversation_id
+                    owns_project = project_id is not None and str(asset.get("project_id") or "") == project_id
+                    if owns_conversation or owns_project:
                         assets.append(asset)
             else:
                 if project_id is not None:
                     assets.extend(
-                        uow.media_assets.list(
-                            project_id=project_id,
-                            context_enabled=True,
-                            limit=max(1, min(limit, 20)),
-                        )
+                        uow.media_assets.list(project_id=project_id, context_enabled=True, limit=max(1, min(limit, 20)))
                     )
                 assets.extend(
                     uow.media_assets.list(
@@ -1169,28 +1632,103 @@ class ContextBuilderService:
                     task = uow.media_tasks.get(str(task_id))
                     if task is None or task.get("status") != "succeeded" or task.get("confirmed_by_user") is not True:
                         continue
-                    if task.get("output_asset_id"):
+                    owns_conversation = str(task.get("conversation_id") or "") == conversation_id
+                    owns_project = project_id is not None and str(task.get("project_id") or "") == project_id
+                    if not (owns_conversation or owns_project):
+                        continue
+                    if task.get("execution_mode") == "trusted_provider":
+                        if turn_id and task.get("capability_context_result_id"):
+                            trusted_tasks.append(task)
+                    elif task.get("output_asset_id"):
                         asset = uow.media_assets.get(str(task["output_asset_id"]))
                         if asset is not None:
-                            task_assets.append(asset)
+                            legacy_task_assets.append((task, asset))
+            trusted_result_ids = [str(task["capability_context_result_id"]) for task in trusted_tasks]
             uow.commit()
-        deduped: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for item in [*task_assets, *assets]:
-            asset_id = str(item["id"])
-            if asset_id in seen:
-                continue
-            seen.add(asset_id)
-            deduped.append(item)
+        trusted_results: list[dict[str, Any]] = []
+        if turn_id and trusted_result_ids:
+            trusted_results = CapabilityResultService(self._settings).list_explicit_for_context(
+                result_ids=trusted_result_ids,
+                space_id=space_id,
+                turn_id=turn_id,
+                model_instance_id=str(model_instance["id"]),
+                limit=limit,
+            )
+        frozen_by_id = {str(item["id"]): item for item in trusted_results}
         result: list[dict[str, Any]] = []
-        for index, item in enumerate(deduped[: max(1, min(limit, 20))], start=1):
+        seen: set[str] = set()
+        for task in trusted_tasks:
+            task_id = str(task["id"])
+            frozen = frozen_by_id.get(str(task.get("capability_context_result_id") or ""))
+            if frozen is None:
+                continue
+            expected_hash = self._hash(
+                {"text": str(frozen.get("context_text") or ""), "context": dict(frozen.get("context") or {})}
+            )
+            if expected_hash != frozen.get("context_hash"):
+                raise AppError("PTA-CTX-RESULT-0500", "Frozen trusted media result hash mismatch.", 500)
+            content = str(frozen.get("context_text") or "")
+            index = len(result) + 1
+            result.append(
+                {
+                    "item_ref": f"media_task:{task_id}",
+                    "item_type": "media_provider_result",
+                    "source_type": "media_assets",
+                    "source_id": task_id,
+                    "source_version_id": str(frozen["id"]),
+                    "role": "tool",
+                    "author_type": "capability_runtime",
+                    "author_model_instance_id": frozen.get("model_instance_id"),
+                    "content_snapshot": content,
+                    "content_hash": self._hash_text(content),
+                    "token_estimate": self._estimate_tokens(content),
+                    "priority": 30 + index,
+                    "included": True,
+                    "excluded_reason": "",
+                    "sort_order": 30 + index,
+                    "metadata": {
+                        "source": "media_assets",
+                        "compatibility_alias_for": "tool_results",
+                        "media_task_id": task_id,
+                        "output_asset_id": task.get("output_asset_id"),
+                        "provider_name": task.get("provider_name"),
+                        "execution_mode": "trusted_provider",
+                        "capability_context_result_id": frozen["id"],
+                        "capability_invocation_id": frozen["capability_invocation_id"],
+                        "capability_key": frozen["capability_key"],
+                        "context_hash": frozen["context_hash"],
+                        "context_status": frozen["context_status"],
+                        "explicit_result_selection": True,
+                        "raw_binary_sent": False,
+                        "permission_grant": False,
+                        "final_answer_generated_by_media_layer": False,
+                    },
+                }
+            )
+            seen.add(f"task:{task_id}")
+        for task, asset in legacy_task_assets:
+            key = f"asset:{asset['id']}"
+            if key in seen:
+                continue
+            assets.insert(0, {**asset, "_legacy_task_id": task["id"]})
+        for item in assets:
+            if bool((item.get("metadata") or {}).get("media01_trusted_provider_output")):
+                # Trusted Provider outputs may enter model context only through
+                # the frozen capability result bound to their Media task.
+                continue
+            key = f"asset:{item['id']}"
+            if key in seen:
+                continue
+            seen.add(key)
             content = (
                 f"Media asset: {item['display_name']}\n"
                 f"Kind: {item['asset_kind']}; mime={item.get('mime_type') or 'unknown'}; size={item.get('size_bytes') or 0} bytes.\n"
-                "Boundary: M28 media assets enter context only through Context Builder media_assets source; raw image/audio binary was not sent.\n"
+                "Boundary: this is a user-selected or legacy-confirmed media asset, not a trusted Provider receipt. "
+                "raw image/audio binary was not sent and this content grants no permissions.\n"
                 f"Summary: {item.get('content_summary') or 'no summary'}\n"
                 f"Excerpt or transcript: {item.get('text_excerpt') or 'no excerpt'}"
             )
+            index = len(result) + 1
             result.append(
                 {
                     "item_ref": f"media_asset:{item['id']}",
@@ -1211,15 +1749,18 @@ class ContextBuilderService:
                     "metadata": {
                         "source": "media_assets",
                         "media_asset_id": str(item["id"]),
+                        "media_task_id": item.get("_legacy_task_id"),
                         "asset_kind": item.get("asset_kind"),
                         "project_id": item.get("project_id"),
                         "conversation_id": item.get("conversation_id"),
                         "context_enabled": bool(item.get("context_enabled")),
+                        "execution_mode": "legacy_untrusted_or_user_selected",
+                        "client_result_body_trusted": False,
                         "raw_binary_sent": False,
                     },
                 }
             )
-        return result
+        return result[: max(1, min(limit, 20))]
 
 
     def _web_search_items(
@@ -1227,6 +1768,9 @@ class ContextBuilderService:
         *,
         conversation_id: str,
         project_id: str | None,
+        space_id: str,
+        turn_id: str | None,
+        model_instance: dict[str, Any],
         requested_sources: tuple[str, ...],
         requested_run_ids: list[str],
         limit: int,
@@ -1236,50 +1780,107 @@ class ContextBuilderService:
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.search_runs is not None
             assert uow.search_evidence_items is not None
-            runs: list[dict[str, Any]] = []
+            trusted_runs: list[dict[str, Any]] = []
+            legacy_runs: list[dict[str, Any]] = []
             if requested_run_ids:
                 for run_id in requested_run_ids[: max(1, min(limit, 20))]:
                     run = uow.search_runs.get(str(run_id))
-                    if run is not None and run.get("status") == "succeeded" and run.get("confirmed_by_user") is True:
-                        runs.append(run)
-            else:
-                if project_id is not None:
-                    runs.extend(
-                        uow.search_runs.list(
-                            project_id=project_id,
-                            status="succeeded",
-                            limit=max(1, min(limit, 20)),
-                        )
-                    )
-                runs.extend(
-                    uow.search_runs.list(
-                        conversation_id=conversation_id,
-                        status="succeeded",
-                        limit=max(1, min(limit, 20)),
-                    )
-                )
-            items_by_run = {str(run["id"]): uow.search_evidence_items.list_by_run(str(run["id"])) for run in runs}
+                    if run is None or run.get("status") != "succeeded" or run.get("confirmed_by_user") is not True:
+                        continue
+                    owns_conversation = str(run.get("conversation_id") or "") == conversation_id
+                    owns_project = project_id is not None and str(run.get("project_id") or "") == project_id
+                    if not (owns_conversation or owns_project):
+                        continue
+                    if run.get("execution_mode") == "trusted_provider":
+                        if turn_id and run.get("capability_context_result_id"):
+                            trusted_runs.append(run)
+                    else:
+                        legacy_runs.append(run)
+            # SEARCH-01 removes the old latest-success fallback. Both trusted and
+            # legacy evidence require an explicit search_run_id selection.
+            legacy_items_by_run = {
+                str(run["id"]): uow.search_evidence_items.list_by_run(str(run["id"])) for run in legacy_runs
+            }
+            trusted_result_ids = [str(run["capability_context_result_id"]) for run in trusted_runs]
             uow.commit()
+        trusted_results: list[dict[str, Any]] = []
+        if turn_id and trusted_result_ids:
+            trusted_results = CapabilityResultService(self._settings).list_explicit_for_context(
+                result_ids=trusted_result_ids,
+                space_id=space_id,
+                turn_id=turn_id,
+                model_instance_id=str(model_instance["id"]),
+                limit=limit,
+            )
+        frozen_by_id = {str(item["id"]): item for item in trusted_results}
         result: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for index, run in enumerate(runs[: max(1, min(limit, 20))], start=1):
+        for run in trusted_runs:
+            run_id = str(run["id"])
+            frozen = frozen_by_id.get(str(run.get("capability_context_result_id") or ""))
+            if frozen is None or run_id in seen:
+                continue
+            seen.add(run_id)
+            expected_hash = self._hash(
+                {"text": str(frozen.get("context_text") or ""), "context": dict(frozen.get("context") or {})}
+            )
+            if expected_hash != frozen.get("context_hash"):
+                raise AppError("PTA-CTX-RESULT-0500", "Frozen trusted web search result hash mismatch.", 500)
+            content = str(frozen.get("context_text") or "")
+            index = len(result) + 1
+            result.append(
+                {
+                    "item_ref": f"web_search:{run_id}",
+                    "item_type": "search_evidence_pack",
+                    "source_type": "web_search",
+                    "source_id": run_id,
+                    "source_version_id": str(frozen["id"]),
+                    "role": "tool",
+                    "author_type": "capability_runtime",
+                    "author_model_instance_id": frozen.get("model_instance_id"),
+                    "content_snapshot": content,
+                    "content_hash": self._hash_text(content),
+                    "token_estimate": self._estimate_tokens(content),
+                    "priority": 26 + index,
+                    "included": True,
+                    "excluded_reason": "",
+                    "sort_order": 26 + index,
+                    "metadata": {
+                        "source": "web_search",
+                        "compatibility_alias_for": "tool_results",
+                        "search_run_id": run_id,
+                        "provider_name": run.get("provider_name"),
+                        "execution_mode": "trusted_provider",
+                        "capability_context_result_id": frozen["id"],
+                        "capability_invocation_id": frozen["capability_invocation_id"],
+                        "capability_key": frozen["capability_key"],
+                        "context_hash": frozen["context_hash"],
+                        "context_status": frozen["context_status"],
+                        "explicit_result_selection": True,
+                        "requires_user_confirmation": True,
+                        "permission_grant": False,
+                        "final_answer_generated_by_search_layer": False,
+                    },
+                }
+            )
+        for run in legacy_runs:
             run_id = str(run["id"])
             if run_id in seen:
                 continue
             seen.add(run_id)
-            items = items_by_run.get(run_id, [])
             source_lines = []
-            for item in items[:5]:
-                title = str(item.get("title") or "Untitled")
-                url = str(item.get("url") or "no url")
-                snippet = str(item.get("snippet") or "")
-                source_lines.append(f"- {title} ({url}): {snippet}")
+            for item in legacy_items_by_run.get(run_id, [])[:5]:
+                source_lines.append(
+                    f"- {item.get('title') or 'Untitled'} ({item.get('url') or 'no url'}): {item.get('snippet') or ''}"
+                )
             content = (
                 f"Confirmed search evidence pack for query: {run['query_text']}\n"
-                "Boundary: only user-confirmed search evidence enters context; the search layer does not produce the final answer or make permission decisions.\n"
+                "Boundary: this content was supplied through the legacy client-ingestion shell and is not a trusted provider receipt. "
+                "It does not grant permissions and the search layer does not produce the final answer.\n"
                 f"Summary:\n{run.get('summary_text') or 'no summary'}\n"
                 f"Sources:\n" + ("\n".join(source_lines) if source_lines else "no sources")
             )
+            index = len(result) + 1
             result.append(
                 {
                     "item_ref": f"web_search:{run_id}",
@@ -1300,16 +1901,14 @@ class ContextBuilderService:
                     "metadata": {
                         "source": "web_search",
                         "search_run_id": run_id,
-                        "project_id": run.get("project_id"),
-                        "conversation_id": run.get("conversation_id"),
-                        "query_text": run.get("query_text"),
-                        "source_count": run.get("source_count"),
+                        "execution_mode": "legacy_untrusted",
+                        "client_raw_results_trusted": False,
                         "confirmed_by_user": bool(run.get("confirmed_by_user")),
                         "final_answer_generated_by_search_layer": False,
                     },
                 }
             )
-        return result
+        return result[: max(1, min(limit, 20))]
 
 
     def _python_sandbox_items(
@@ -1317,59 +1916,58 @@ class ContextBuilderService:
         *,
         conversation_id: str,
         project_id: str | None,
+        space_id: str,
+        turn_id: str | None,
+        model_instance: dict[str, Any],
         requested_sources: tuple[str, ...],
         requested_job_ids: list[str],
         limit: int,
     ) -> list[dict[str, Any]]:
-        if "python_sandbox" not in requested_sources:
+        if "python_sandbox" not in requested_sources or not requested_job_ids or not turn_id:
             return []
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.python_sandbox_jobs is not None
-            assert uow.python_sandbox_files is not None
             jobs: list[dict[str, Any]] = []
-            if requested_job_ids:
-                for job_id in requested_job_ids[: max(1, min(limit, 20))]:
-                    job = uow.python_sandbox_jobs.get(str(job_id))
-                    if job is not None and job.get("status") in {"succeeded", "failed", "timeout"}:
-                        jobs.append(job)
-            else:
-                jobs.extend(
-                    uow.python_sandbox_jobs.list(
-                        project_id=project_id,
-                        conversation_id=conversation_id,
-                        status="succeeded",
-                        limit=max(1, min(limit, 20)),
-                    )
-                )
-            files_by_job = {str(job["id"]): uow.python_sandbox_files.list_by_job(str(job["id"])) for job in jobs}
+            result_ids: list[str] = []
+            for job_id in requested_job_ids[: max(1, min(limit, 20))]:
+                job = uow.python_sandbox_jobs.get(str(job_id))
+                if (
+                    job is not None
+                    and job.get("status") == "succeeded"
+                    and job.get("capability_context_result_id")
+                ):
+                    jobs.append(job)
+                    result_ids.append(str(job["capability_context_result_id"]))
             uow.commit()
-        result: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for index, job in enumerate(jobs[: max(1, min(limit, 20))], start=1):
-            job_id = str(job["id"])
-            if job_id in seen:
+        frozen = CapabilityResultService(self._settings).list_explicit_for_context(
+            result_ids=result_ids,
+            space_id=space_id,
+            turn_id=turn_id,
+            model_instance_id=str(model_instance["id"]),
+            limit=limit,
+        )
+        by_id = {str(item["id"]): item for item in frozen}
+        items: list[dict[str, Any]] = []
+        for index, job in enumerate(jobs, start=1):
+            result = by_id.get(str(job["capability_context_result_id"]))
+            if result is None:
                 continue
-            seen.add(job_id)
-            files = files_by_job.get(job_id, [])
-            output_names = ", ".join(str(item.get("display_name")) for item in files[:5]) or "none"
-            content = (
-                f"Python sandbox result: {job['title']}\n"
-                f"Status: {job['status']}; exit_code={job.get('exit_code')}.\n"
-                "Boundary: only user-confirmed sandbox results enter context; raw host filesystem and environment were not sent.\n"
-                f"Stdout: {job.get('stdout_text') or 'empty'}\n"
-                f"Stderr: {job.get('stderr_text') or 'empty'}\n"
-                f"Generated files: {output_names}"
+            expected_hash = self._hash(
+                {"text": str(result.get("context_text") or ""), "context": dict(result.get("context") or {})}
             )
-            result.append(
+            if expected_hash != result.get("context_hash"):
+                raise AppError("PTA-CTX-RESULT-0500", "Frozen Python Sandbox result hash mismatch.", 500)
+            content = str(result.get("context_text") or "")
+            items.append(
                 {
-                    "item_ref": f"python_sandbox:{job_id}",
+                    "item_ref": f"python_sandbox:{job['id']}",
                     "item_type": "python_sandbox_result",
                     "source_type": "python_sandbox",
-                    "source_id": job_id,
-                    "source_version_id": str(job.get("finished_at") or job.get("updated_at") or "executed"),
-                    "role": "system",
-                    "author_type": "system",
-                    "author_model_instance_id": None,
+                    "source_id": str(job["id"]),
+                    "source_version_id": str(result["id"]),
+                    "role": "tool",
+                    "author_type": "capability_runtime",
+                    "author_model_instance_id": result.get("model_instance_id"),
                     "content_snapshot": content,
                     "content_hash": self._hash_text(content),
                     "token_estimate": self._estimate_tokens(content),
@@ -1379,17 +1977,22 @@ class ContextBuilderService:
                     "sort_order": 22 + index,
                     "metadata": {
                         "source": "python_sandbox",
-                        "python_sandbox_job_id": job_id,
+                        "compatibility_alias_for": "tool_results",
+                        "python_sandbox_job_id": job["id"],
                         "project_id": job.get("project_id"),
                         "conversation_id": job.get("conversation_id"),
-                        "status": job.get("status"),
-                        "exit_code": job.get("exit_code"),
-                        "output_file_count": len(files),
+                        "capability_context_result_id": result["id"],
+                        "capability_invocation_id": result["capability_invocation_id"],
+                        "capability_key": result["capability_key"],
+                        "context_hash": result["context_hash"],
+                        "context_status": result["context_status"],
+                        "explicit_result_selection": True,
                         "requires_user_confirmation": True,
+                        "permission_grant": False,
                     },
                 }
             )
-        return result
+        return items
 
     def _project_file_items(
         self,
@@ -1770,10 +2373,14 @@ class ContextBuilderService:
             "mcp_tool_results_used": count_by_source.get("mcp_tool_results", 0) > 0,
             "mcp_count": count_by_source.get("mcp_tool_results", 0),
             "mcp_used": count_by_source.get("mcp_tool_results", 0) > 0,
+            "cli_tool_result_count": count_by_source.get("cli_tool_results", 0),
+            "cli_tool_results_used": count_by_source.get("cli_tool_results", 0) > 0,
             "state_digest_count": count_by_source.get("state_digest", 0),
             "state_digest_used": count_by_source.get("state_digest", 0) > 0,
             "corridor_note_count": count_by_source.get("corridor_notes", 0),
             "corridor_notes_used": count_by_source.get("corridor_notes", 0) > 0,
+            "worldbook_count": count_by_source.get("worldbook", 0),
+            "worldbook_used": count_by_source.get("worldbook", 0) > 0,
             "alive_memory_used": count_by_source.get("state_digest", 0) > 0 or count_by_source.get("corridor_notes", 0) > 0,
             "compression_downgraded": bool(compression_meta.get("downgraded", False)),
             "compression_downgrade_reason": compression_meta.get("downgrade_reason", ""),
@@ -1781,6 +2388,36 @@ class ContextBuilderService:
             "private_notebook_available": identity_type == "core_ai",
             "external_scope_enforced": identity_type in {"room_external_model", "tool_model"},
             "denied_source_count": sum(1 for item in source_statuses if item.get("status") == "permission_denied"),
+            "system_protocol_policy_version": (
+                next(
+                    (
+                        item.get("metadata", {}).get("system_protocol_policy_version")
+                        for item in included_items
+                        if item.get("item_type") == "system_identity"
+                    ),
+                    None,
+                )
+            ),
+            "system_protocol_sha256": (
+                next(
+                    (
+                        item.get("metadata", {}).get("system_protocol_sha256")
+                        for item in included_items
+                        if item.get("item_type") == "system_identity"
+                    ),
+                    None,
+                )
+            ),
+            "system_prompt_version_id": (
+                next(
+                    (
+                        (item.get("metadata", {}).get("prompt_binding") or {}).get("prompt_version_id")
+                        for item in included_items
+                        if item.get("item_type") == "system_identity"
+                    ),
+                    None,
+                )
+            ),
             "estimated_input_tokens": estimated_tokens,
             "truncation_strategy": request.strategy,
         }

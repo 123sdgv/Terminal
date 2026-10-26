@@ -23,8 +23,10 @@ class MCPServerRepository:
         args: list[str] | None = None,
         cwd: str = "",
         env: dict[str, str] | None = None,
+        env_key_refs: dict[str, str] | None = None,
         url: str = "",
         headers: dict[str, str] | None = None,
+        header_key_refs: dict[str, str] | None = None,
         timeout_seconds: int = 30,
         auto_start: bool = False,
         enabled: bool = True,
@@ -34,6 +36,8 @@ class MCPServerRepository:
         ensure_json_serializable(args or [])
         ensure_json_serializable(env or {})
         ensure_json_serializable(headers or {})
+        ensure_json_serializable(env_key_refs or {})
+        ensure_json_serializable(header_key_refs or {})
         ensure_json_serializable(tool_allowlist or [])
         ensure_json_serializable(metadata or {})
         server_id = new_id()
@@ -43,9 +47,9 @@ class MCPServerRepository:
             INSERT INTO mcp_servers(
                 id, project_id, name, transport_type, command, args_json, cwd, env_json, url,
                 headers_json, timeout_seconds, auto_start, enabled, connection_status,
-                tool_allowlist_json, created_at, updated_at, metadata_json
+                tool_allowlist_json, created_at, updated_at, metadata_json, env_key_refs_json, header_key_refs_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_checked', ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_checked', ?, ?, ?, ?, ?, ?)
             """,
             (
                 server_id,
@@ -65,6 +69,8 @@ class MCPServerRepository:
                 now,
                 now,
                 to_json_text(metadata or {}),
+                to_json_text(env_key_refs or {}),
+                to_json_text(header_key_refs or {}),
             ),
         )
         return self.require(server_id)
@@ -121,6 +127,8 @@ class MCPServerRepository:
         data["headers"] = from_json_text(data.pop("headers_json"))
         data["tool_allowlist"] = from_json_text(data.pop("tool_allowlist_json"))
         data["metadata"] = from_json_text(data.pop("metadata_json"))
+        data["env_key_refs"] = from_json_text(data.pop("env_key_refs_json", "{}"))
+        data["header_key_refs"] = from_json_text(data.pop("header_key_refs_json", "{}"))
         data["auto_start"] = bool(data["auto_start"])
         data["enabled"] = bool(data["enabled"])
         return data
@@ -340,10 +348,19 @@ class MCPToolInvocationRepository:
         error_message: str = "",
         requested_by: str = "user",
         metadata: dict[str, Any] | None = None,
+        execution_mode: str = "legacy_untrusted",
+        space_id: str | None = None,
+        turn_id: str | None = None,
+        model_instance_id: str | None = None,
+        initial_status: str = "pending_confirmation",
     ) -> dict[str, Any]:
         ensure_json_serializable(arguments or {})
         ensure_json_serializable(result_json or {})
         ensure_json_serializable(metadata or {})
+        if execution_mode not in {"legacy_untrusted", "trusted_runner"}:
+            raise ValueError("invalid MCP execution mode")
+        if initial_status not in {"pending_confirmation", "approved", "succeeded", "failed", "rejected"}:
+            raise ValueError("invalid MCP invocation status")
         item_id = new_id()
         now = utc_now()
         self._connection.execute(
@@ -351,11 +368,12 @@ class MCPToolInvocationRepository:
             INSERT INTO mcp_tool_invocations(
                 id, server_id, tool_id, project_id, conversation_id, tool_name, arguments_json,
                 status, requires_confirmation, confirmed_by_user, result_text, result_json, error_message,
-                requested_by, confirmed_at, finished_at, created_at, updated_at, metadata_json
+                requested_by, confirmed_at, finished_at, created_at, updated_at, metadata_json,
+                execution_mode, space_id, turn_id, model_instance_id
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_confirmation', 1, 0, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (item_id, server_id, tool_id, project_id, conversation_id, tool_name.strip(), to_json_text(arguments or {}), result_text, to_json_text(result_json or {}), error_message, requested_by, now, now, to_json_text(metadata or {})),
+            (item_id, server_id, tool_id, project_id, conversation_id, tool_name.strip(), to_json_text(arguments or {}), initial_status, result_text, to_json_text(result_json or {}), error_message, requested_by, now, now, to_json_text(metadata or {}), execution_mode, space_id, turn_id, model_instance_id),
         )
         return self.require(item_id)
 
@@ -422,6 +440,60 @@ class MCPToolInvocationRepository:
             WHERE id = ?
             """,
             (status, result_text, to_json_text(result_json or {}), error_message, now, now, invocation_id),
+        )
+        return self.require(invocation_id)
+
+    def mark_running_receipt(
+        self,
+        invocation_id: str,
+        *,
+        capability_invocation_id: str,
+        runner_request_hash: str,
+        runner_started_at: str,
+        transport_protocol_version: str,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        self._connection.execute(
+            """
+            UPDATE mcp_tool_invocations
+            SET capability_invocation_id = ?, runner_request_hash = ?,
+                runner_started_at = ?, transport_protocol_version = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (capability_invocation_id, runner_request_hash, runner_started_at, transport_protocol_version, now, invocation_id),
+        )
+        return self.require(invocation_id)
+
+    def finish_trusted(
+        self,
+        invocation_id: str,
+        *,
+        status: str,
+        result_text: str = "",
+        result_json: dict[str, Any] | None = None,
+        error_message: str = "",
+        capability_context_result_id: str | None = None,
+        runner_response_hash: str | None = None,
+        runner_finished_at: str | None = None,
+        transport_protocol_version: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        ensure_json_serializable(result_json or {})
+        ensure_json_serializable(metadata or {})
+        current = self.require(invocation_id)
+        merged_metadata = {**dict(current.get("metadata") or {}), **dict(metadata or {})}
+        now = runner_finished_at or utc_now()
+        self._connection.execute(
+            """
+            UPDATE mcp_tool_invocations
+            SET status = ?, result_text = ?, result_json = ?, error_message = ?,
+                capability_context_result_id = ?, runner_response_hash = ?, runner_finished_at = ?,
+                transport_protocol_version = COALESCE(?, transport_protocol_version),
+                finished_at = ?, updated_at = ?, metadata_json = ?
+            WHERE id = ?
+            """,
+            (status, result_text, to_json_text(result_json or {}), error_message, capability_context_result_id,
+             runner_response_hash, now, transport_protocol_version, now, now, to_json_text(merged_metadata), invocation_id),
         )
         return self.require(invocation_id)
 

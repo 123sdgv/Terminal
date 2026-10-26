@@ -25,6 +25,15 @@ def upgrade(tmp_path: Path) -> Settings:
     return settings
 
 
+def confirm_and_apply(client: TestClient, response) -> dict:
+    assert response.status_code == 200, response.text
+    pending_id = response.json()["pending_change"]["id"]
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    return applied.json()["pending_change"]["apply_result"]
+
+
 def create_core(settings: Settings) -> dict:
     return ModelInstanceService(settings).create_model_instance(
         provider_name="fake",
@@ -39,10 +48,20 @@ def create_core(settings: Settings) -> dict:
     )
 
 
+
+def create_project_via_permission(client: TestClient, payload: dict, key: str) -> dict:
+    proposed = client.post("/api/projects", json=payload, headers={"X-Idempotency-Key": key})
+    assert proposed.status_code == 200, proposed.text
+    pending_id = proposed.json()["pending_change"]["id"]
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    return applied.json()["pending_change"]["apply_result"]["project"]
+
 def test_m27_search_config_run_confirm_canvas_and_evidence_pack(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
-    project = client.post("/api/projects", json={"name": "Search Project", "tool_settings": {"search": True}}).json()["project"]
+    project = create_project_via_permission(client, {"name": "Search Project", "tool_settings": {"search": True}}, "m27-project-v1")
 
     config_response = client.post(
         "/api/search-configs",
@@ -54,9 +73,10 @@ def test_m27_search_config_run_confirm_canvas_and_evidence_pack(tmp_path: Path) 
             "api_key_ref": None,
             "auto_allow_in_project": False,
         },
+        headers={"X-Idempotency-Key": "m27-search-config-v1"},
     )
-    assert config_response.status_code == 200
-    config = config_response.json()["search_tool_config"]
+    assert client.get("/api/search-configs", params={"project_id": project["id"]}).json()["search_tool_configs"] == []
+    config = confirm_and_apply(client, config_response)["search_tool_config"]
     assert config["metadata"]["secret_values_stored"] is False
 
     created = client.post(
@@ -193,11 +213,14 @@ def test_m27_shell_and_health_expose_search_status(tmp_path: Path) -> None:
     assert shell["shell"]["v312_search_evidence"] == "implemented_in_m27"
     assert shell["permission_status_summary"]["search_requires_confirmation"] is True
     assert shell["permission_status_summary"]["search_evidence_final_answer"] is False
-    assert shell["business_features"]["v312_search_context_source"] == "implemented_in_m27_confirmed_evidence_only"
+    assert shell["business_features"]["v312_search_context_source"] == "implemented_in_search01_explicit_run_and_unified_receipt_grant"
+    assert shell["business_features"]["v312_search_provider"] == "brave_web_server_owned_fixed_endpoint"
+    assert shell["permission_status_summary"]["search_client_raw_results_trusted"] is False
 
     health = client.get("/health").json()
-    assert health["business_features"]["v312_search"] == "implemented_in_m27_evidence_pack"
-    assert health["business_features"]["v312_search_final_answer"] == "blocked_in_m27_search_layer"
+    assert health["business_features"]["v312_search"] == "implemented_in_search01_trusted_provider_plus_legacy_evidence_pack"
+    assert health["business_features"]["v312_search_provider"] == "brave_web_server_owned_fixed_endpoint"
+    assert health["business_features"]["v312_search_final_answer"] == "blocked_in_search_layer"
 
 
 def test_m27_static_shell_contains_search_panel_markers() -> None:

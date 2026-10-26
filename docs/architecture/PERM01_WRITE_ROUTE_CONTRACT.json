@@ -1,0 +1,239 @@
+{
+  "contract": "V42-BE-PERM-01 formal write route contract",
+  "version": 1,
+  "principles": [
+    "Trusted RequestContext owns caller identity and active scope.",
+    "Formal configuration and system-governance mutations create Pending actions first.",
+    "Every Pending proposal requires a scoped idempotency key.",
+    "Specialized domain state machines remain specialized and must not be silently reclassified as generic formal configuration writes.",
+    "Corresponding Core AI Notebook autonomy remains outside generic Pending; public-memory promotion remains confirmed.",
+    "Live-database restore is disabled in the online API and remains an offline OPS operation."
+  ],
+  "formal_pending_routes": [
+    [
+      "POST",
+      "/api/api-key-refs"
+    ],
+    [
+      "PATCH",
+      "/api/api-key-refs/{key_ref_id}/active"
+    ],
+    [
+      "POST",
+      "/api/provider-groups"
+    ],
+    [
+      "POST",
+      "/api/provider-configs"
+    ],
+    [
+      "PATCH",
+      "/api/provider-configs/{provider_config_id}/enabled"
+    ],
+    [
+      "PATCH",
+      "/api/provider-configs/{provider_config_id}/model-cache"
+    ],
+    [
+      "POST",
+      "/api/model-role-assignments"
+    ],
+    [
+      "PATCH",
+      "/api/model-role-assignments/{assignment_id}/enabled"
+    ],
+    [
+      "POST",
+      "/api/projects"
+    ],
+    [
+      "PATCH",
+      "/api/projects/{project_id}"
+    ],
+    [
+      "DELETE",
+      "/api/projects/{project_id}"
+    ],
+    [
+      "POST",
+      "/api/search-configs"
+    ],
+    [
+      "PATCH",
+      "/api/search-configs/{config_id}/enabled"
+    ],
+    [
+      "POST",
+      "/api/media-configs"
+    ],
+    [
+      "PATCH",
+      "/api/media-configs/{config_id}/enabled"
+    ],
+    [
+      "POST",
+      "/api/mcp-servers"
+    ],
+    [
+      "POST",
+      "/api/mcp-config-imports"
+    ],
+    [
+      "PATCH",
+      "/api/mcp-servers/{server_id}/tools-cache"
+    ],
+    [
+      "POST",
+      "/api/core-ai/{core_ai_type}/current-model"
+    ],
+    [
+      "POST",
+      "/api/compression-workers/configs"
+    ],
+    [
+      "PATCH",
+      "/api/compression-workers/configs/{config_id}"
+    ],
+    [
+      "PATCH",
+      "/api/compression-workers/configs/{config_id}/enable"
+    ],
+    [
+      "PATCH",
+      "/api/compression-workers/configs/{config_id}/disable"
+    ],
+    [
+      "POST",
+      "/api/backup-transfer/backups"
+    ],
+    [
+      "POST",
+      "/api/backup-transfer/restore"
+    ],
+    [
+      "POST",
+      "/api/backup-transfer/exports"
+    ],
+    [
+      "POST",
+      "/api/backup-transfer/imports"
+    ],
+    [
+      "POST",
+      "/api/backup-transfer/migration-drill"
+    ],
+    [
+      "POST",
+      "/api/external-api-configs"
+    ],
+    [
+      "PATCH",
+      "/api/external-api-configs/{config_id}"
+    ],
+    [
+      "PATCH",
+      "/api/external-api-configs/{config_id}/enable"
+    ],
+    [
+      "PATCH",
+      "/api/external-api-configs/{config_id}/disable"
+    ],
+    [
+      "PATCH",
+      "/api/external-api-configs/{config_id}/enabled"
+    ],
+    [
+      "POST",
+      "/api/model-instances"
+    ],
+    [
+      "PATCH",
+      "/api/model-instances/{model_instance_id}/enable"
+    ],
+    [
+      "PATCH",
+      "/api/model-instances/{model_instance_id}/disable"
+    ],
+    [
+      "PATCH",
+      "/api/model-instances/{model_instance_id}/enabled"
+    ],
+    [
+      "POST",
+      "/api/model-instances/{model_instance_id}/make-default"
+    ],
+    [
+      "POST",
+      "/api/spaces"
+    ],
+    [
+      "PATCH",
+      "/api/spaces/{space_id}/move"
+    ],
+    [
+      "PATCH",
+      "/api/spaces/{space_id}/sort"
+    ],
+    [
+      "PATCH",
+      "/api/spaces/{space_id}/archive"
+    ],
+    [
+      "PATCH",
+      "/api/spaces/{space_id}/restore"
+    ],
+    [
+      "PUT",
+      "/api/settings/{key}"
+    ],
+    [
+      "POST",
+      "/api/prompts"
+    ],
+    [
+      "POST",
+      "/api/prompts/{prompt_key}/versions"
+    ],
+    [
+      "POST",
+      "/api/memory-cards/{memory_card_id}/decay/recalculate"
+    ],
+    [
+      "POST",
+      "/api/memory-timeline/digests"
+    ],
+    [
+      "PATCH",
+      "/api/memory-timeline/digests/{digest_id}"
+    ],
+    [
+      "POST",
+      "/api/memory-timeline/digests/{digest_id}/suppress"
+    ],
+    [
+      "POST",
+      "/api/memory-future-hooks"
+    ],
+    [
+      "POST",
+      "/api/memory-future-hooks/{hook_id}/trigger-candidate"
+    ]
+  ],
+  "specialized_workflows": {
+    "chat_and_message_versioning": "Conversation and branch kernels already provide immutable history and scoped writes.",
+    "notebook_core_ai_autonomy": "The corresponding Core AI may write its own Notebook without generic Pending; user read access uses NB-01 consent/code flow.",
+    "memory_candidates": "Memory candidate and promotion workflows have their own proposal/confirmation lifecycle.",
+    "artifact_bridge_retention": "Artifact, bridge, retention and purge operations use DATA-01 state machines, hashes and confirmation gates.",
+    "cli_runtime": "CLI/TUI tasks, Change Sets and result-context grants use M31-M35 specialized permission state machines.",
+    "search_media_mcp_sandbox_runs": "Execution/result records remain specialized; only their formal configuration mutations use generic Pending.",
+    "backup_external_execution": "The exact request is authorized through Pending, then executed once outside the Pending SQLite transaction and receives a second frozen review.",
+    "memory_recall_and_derived_state": "Recall reads and top-3 candidate previews remain read/explain flows; decay, timeline and Future Hook mutations enter PERM-01 Pending with scoped idempotency before database changes."
+  },
+  "online_forbidden": [
+    {
+      "operation": "restore current live database",
+      "error_code": "PTA-BACKUP-OFFLINE-0409",
+      "reason": "Requires application shutdown and an OPS-grade offline recovery runner."
+    }
+  ]
+}

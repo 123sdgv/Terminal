@@ -1,0 +1,18 @@
+{
+  "format": "V42_SANDBOX01_CONTRACT_V1",
+  "module_id": "V42-BE-SANDBOX-01-R1",
+  "policy_version": "v42-sandbox01-v1",
+  "runner": "python_audit_hook_subprocess",
+  "authority_grant": false,
+  "network_allowed": false,
+  "shell_allowed": false,
+  "subprocess_allowed": false,
+  "host_path_access_allowed": false,
+  "host_environment_inherited": false,
+  "resource_limit_truth": "POSIX hard limits; Windows timeout/audit-hook degradation until Job Object runner",
+  "formal_write_gate": "explicit user confirmation",
+  "context_gate": "unified receipt + explicit grant + Context Builder selection",
+  "room_inheritance": false,
+  "final_frontend_in_scope": false,
+  "specific_room_in_scope": false
+}

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Body, Query, Request
 from pydantic import BaseModel, Field
 
 from private_ai_terminal.api.config import Settings
+from private_ai_terminal.api.request_context import get_request_context
 from private_ai_terminal.services.python_sandbox_service import PythonSandboxService
 
 router = APIRouter(tags=["python-sandbox"])
@@ -21,6 +22,12 @@ class PythonSandboxJobCreateRequest(BaseModel):
     input_file_ids: list[str] = Field(default_factory=list)
     timeout_seconds: int = 10
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class PythonSandboxRunRequest(BaseModel):
+    space_id: str | None = None
+    turn_id: str | None = None
+    model_instance_id: str | None = None
 
 
 class PythonSandboxRejectRequest(BaseModel):
@@ -72,9 +79,18 @@ def get_python_sandbox_job(job_id: str, request: Request) -> dict[str, Any]:
 
 
 @router.post("/api/python-sandbox/jobs/{job_id}/confirm-run")
-def confirm_run_python_sandbox_job(job_id: str, request: Request) -> dict[str, Any]:
+def confirm_run_python_sandbox_job(
+    job_id: str,
+    request: Request,
+    payload: PythonSandboxRunRequest | None = Body(default=None),
+) -> dict[str, Any]:
+    resolved = payload or PythonSandboxRunRequest()
     return PythonSandboxService(get_settings(request)).confirm_and_run(
         job_id=job_id,
+        space_id=resolved.space_id,
+        turn_id=resolved.turn_id,
+        model_instance_id=resolved.model_instance_id,
+        request_context=get_request_context(request),
         request_id=str(request.state.request_id),
     )
 

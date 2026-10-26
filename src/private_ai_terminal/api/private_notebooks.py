@@ -4,13 +4,29 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from private_ai_terminal.api.config import Settings
+from private_ai_terminal.domain.errors import AppError
 from private_ai_terminal.services.private_notebook_service import PrivateNotebookService
 
-router = APIRouter(prefix="/api/private-notebooks", tags=["private-notebooks"])
+def require_verified_notebook_access_grant() -> None:
+    """Fail closed until the verified Core-AI-consent access grant is implemented."""
+
+    raise AppError(
+        "PTA-NOTEBOOK-ACCESS-0403",
+        "Private Notebook HTTP access requires a verified Core AI consent grant.",
+        403,
+        details={"required_flow": "core_ai_consent_and_temporary_code"},
+    )
+
+
+router = APIRouter(
+    prefix="/api/private-notebooks",
+    tags=["private-notebooks"],
+    dependencies=[Depends(require_verified_notebook_access_grant)],
+)
 
 
 class NotebookActorPayload(BaseModel):

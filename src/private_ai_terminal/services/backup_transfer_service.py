@@ -26,6 +26,18 @@ MAX_PACKAGE_BYTES = 1024 * 1024 * 1024
 SENSITIVE_NAME_MARKERS = (".env", "secret", "api_key", "apikey", "token", "private_key")
 SECRET_VALUE_MARKERS = ("sk-", "bearer ", "-----begin ")
 
+PRIVATE_NOTEBOOK_TABLES = frozenset(
+    {
+        "private_notebooks",
+        "private_notebook_databases",
+        "private_notebook_pages",
+        "private_notebook_blocks",
+        "private_notebook_decorations",
+    }
+)
+
+# V42-BE-SEC-01: portable/ordinary export never includes private Notebook tables.
+# A consistent local database backup remains a separate recovery mechanism.
 EXPORT_TABLES = [
     "spaces",
     "model_instances",
@@ -37,11 +49,6 @@ EXPORT_TABLES = [
     "message_token_stats",
     "memory_cards",
     "memory_links",
-    "private_notebooks",
-    "private_notebook_databases",
-    "private_notebook_pages",
-    "private_notebook_blocks",
-    "private_notebook_decorations",
     "context_build_records",
     "context_build_record_items",
     "context_source_status_records",
@@ -122,7 +129,7 @@ class BackupTransferService:
         self._log_event("backup_restore_log", "backup.package.create", "backups", risk="green", after={"package_path": str(package_path), "manifest_hash": manifest_hash}, reason=reason)
         return {"package_path": str(package_path), "manifest": manifest, "manifest_hash": manifest_hash, "size_bytes": package_path.stat().st_size}
 
-    def validate_package(self, package_path: Path) -> dict[str, Any]:
+    def validate_package(self, package_path: Path, *, record: bool = True) -> dict[str, Any]:
         package_path = package_path.resolve()
         if not package_path.exists():
             raise AppError("PTA-BACKUP-0404", "Backup/export package not found.", 404)
@@ -140,8 +147,9 @@ class BackupTransferService:
         except (zipfile.BadZipFile, OSError, json.JSONDecodeError) as exc:
             raise AppError("PTA-BACKUP-0400", "Invalid backup/export package.", 400, details={"error": str(exc)}) from exc
         manifest_hash = self._hash_json(manifest)
-        self._record_manifest(package_path=package_path, kind=str(manifest["package_kind"]), manifest=manifest, manifest_hash=manifest_hash, status="verified")
-        self._log_event("backup_restore_log", "backup.package.validate", "backup_package_manifests", risk="green", after={"package_path": str(package_path), "manifest_hash": manifest_hash})
+        if record:
+            self._record_manifest(package_path=package_path, kind=str(manifest["package_kind"]), manifest=manifest, manifest_hash=manifest_hash, status="verified")
+            self._log_event("backup_restore_log", "backup.package.validate", "backup_package_manifests", risk="green", after={"package_path": str(package_path), "manifest_hash": manifest_hash})
         return {"ok": True, "package_path": str(package_path), "manifest": manifest, "manifest_hash": manifest_hash}
 
     def restore_backup_package(self, package_path: Path, *, restore_path: Path | None = None, allow_overwrite: bool = False) -> dict[str, Any]:
@@ -193,8 +201,23 @@ class BackupTransferService:
         resolved_dir.mkdir(parents=True, exist_ok=True)
         timestamp = self._safe_timestamp()
         package_path = resolved_dir / f"private-ai-terminal-export-{timestamp}.zip"
-        table_list = [table for table in (tables or EXPORT_TABLES) if table in EXPORT_TABLES]
-        payload = {"schema": LATEST_EXPORT_SCHEMA, "redacted": redacted, "tables": {}}
+        if not redacted:
+            raise AppError(
+                "PTA-EXPORT-0403",
+                "Portable data export must remain redacted.",
+                403,
+            )
+        requested_tables = list(tables) if tables is not None else list(EXPORT_TABLES)
+        forbidden_tables = sorted(set(requested_tables).intersection(PRIVATE_NOTEBOOK_TABLES))
+        if forbidden_tables:
+            raise AppError(
+                "PTA-EXPORT-0403",
+                "Private Notebook data is excluded from ordinary export.",
+                403,
+                details={"forbidden_tables": forbidden_tables},
+            )
+        table_list = [table for table in requested_tables if table in EXPORT_TABLES]
+        payload = {"schema": LATEST_EXPORT_SCHEMA, "redacted": True, "tables": {}}
         connection = connect_sqlite(self._database_path)
         try:
             existing_tables = self._table_names(connection)
@@ -203,13 +226,22 @@ class BackupTransferService:
                     payload["tables"][table] = []
                     continue
                 rows = [dict(row) for row in connection.execute(f"SELECT * FROM {table}").fetchall()]
+                rows = self._filter_portable_export_rows(table, rows)
                 payload["tables"][table] = [self._redact_export_row(table, row, redacted=redacted) for row in rows]
         finally:
             close_quietly(connection)
         manifest = self._base_manifest("data_export")
         manifest["export_schema"] = LATEST_EXPORT_SCHEMA
         manifest["redacted"] = redacted
-        manifest["scope"] = {"tables": table_list, "excluded": ["api_key_refs", "provider raw payloads", "external_model_outputs.must_not_export_raw"]}
+        manifest["scope"] = {
+            "tables": table_list,
+            "excluded": [
+                "api_key_refs",
+                "provider raw payloads",
+                "external_model_outputs.must_not_export_raw",
+                "all private Notebook tables and bodies",
+            ],
+        }
         manifest["files"] = []
         with zipfile.ZipFile(package_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             export_bytes = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
@@ -378,6 +410,7 @@ class BackupTransferService:
                 "api_keys": "real keys and secret storage are never exported",
                 "must_not_export_raw": True,
                 "raw_sensitive_snapshots": True,
+                "private_notebooks": "excluded from ordinary data_export; only protected local recovery backup may contain them",
             },
         }
 
@@ -492,6 +525,11 @@ class BackupTransferService:
         for marker in SECRET_VALUE_MARKERS:
             if marker in lowered:
                 raise AppError("PTA-BACKUP-0400", "Secret-like value rejected in export package.", 400, details={"path": path})
+
+    def _filter_portable_export_rows(self, table: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if table == "spaces":
+            return [row for row in rows if row.get("space_type") != "core_ai_private_notebook"]
+        return rows
 
     def _redact_export_row(self, table: str, row: dict[str, Any], *, redacted: bool) -> dict[str, Any]:
         safe = dict(row)

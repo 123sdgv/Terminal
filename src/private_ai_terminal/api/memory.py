@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from private_ai_terminal.api.config import Settings
+from private_ai_terminal.api.request_context import get_request_context
 from private_ai_terminal.services.memory_service import MemoryService
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
@@ -27,8 +28,6 @@ class MemoryCandidateCreatePayload(BaseModel):
     source_space_id: str | None = None
     source_conversation_id: str | None = None
     source_message_id: str | None = None
-    created_by_actor_type: str = "user"
-    created_by_actor_id: str | None = None
     created_by_model_instance_id: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -39,19 +38,14 @@ class MemoryUpdateProposalPayload(BaseModel):
     content: str | None = None
     card_type: str | None = None
     tags: list[str] | None = None
-    actor_type: str = "user"
-    actor_id: str | None = None
 
 
 class MemoryArchiveProposalPayload(BaseModel):
     reason: str = ""
-    actor_type: str = "user"
-    actor_id: str | None = None
 
 
 class MemoryProposalPayload(BaseModel):
-    actor_type: str = "user"
-    actor_id: str | None = None
+    model_config = ConfigDict(extra="ignore")
 
 
 def get_settings(request: Request) -> Settings:
@@ -113,8 +107,8 @@ def create_candidate(payload: MemoryCandidateCreatePayload, request: Request) ->
         source_space_id=payload.source_space_id,
         source_conversation_id=payload.source_conversation_id,
         source_message_id=payload.source_message_id,
-        created_by_actor_type=payload.created_by_actor_type,
-        created_by_actor_id=payload.created_by_actor_id,
+        created_by_actor_type=get_request_context(request).actor_type,
+        created_by_actor_id=get_request_context(request).actor_id,
         created_by_model_instance_id=payload.created_by_model_instance_id,
         metadata=payload.metadata,
         request_id=str(request.state.request_id),
@@ -136,8 +130,8 @@ def get_memory_card_full(card_id: str, request: Request) -> dict[str, Any]:
 def propose_activate(card_id: str, payload: MemoryProposalPayload, request: Request) -> dict[str, Any]:
     return MemoryService(get_settings(request)).propose_activate(
         card_id=card_id,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         request_id=str(request.state.request_id),
     )
 
@@ -151,8 +145,8 @@ def propose_update(card_id: str, payload: MemoryUpdateProposalPayload, request: 
         content=payload.content,
         card_type=payload.card_type,
         tags=payload.tags,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         request_id=str(request.state.request_id),
     )
 
@@ -162,8 +156,8 @@ def propose_archive(card_id: str, payload: MemoryArchiveProposalPayload, request
     return MemoryService(get_settings(request)).propose_archive(
         card_id=card_id,
         reason=payload.reason,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         request_id=str(request.state.request_id),
     )
 
@@ -172,7 +166,7 @@ def propose_archive(card_id: str, payload: MemoryArchiveProposalPayload, request
 def propose_promote(card_id: str, payload: MemoryProposalPayload, request: Request) -> dict[str, Any]:
     return MemoryService(get_settings(request)).propose_promote(
         card_id=card_id,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         request_id=str(request.state.request_id),
     )

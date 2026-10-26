@@ -30,12 +30,23 @@ def sanitize_text(text: str) -> str:
     return sanitized
 
 
+def _sanitize_public_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return sanitize_text(value)
+    if isinstance(value, list):
+        return [_sanitize_public_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _sanitize_public_value(item) for key, item in value.items()}
+    return value
+
+
 def error_payload(
     *,
     code: str,
     message: str,
     request_id: str,
     details: dict[str, Any] | None = None,
+    recovery: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "error": {
@@ -46,6 +57,8 @@ def error_payload(
     }
     if details:
         payload["error"]["details"] = details
+    if recovery:
+        payload["error"]["recovery"] = _sanitize_public_value(recovery)
     return payload
 
 
@@ -57,6 +70,7 @@ async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
             message=exc.public_message,
             request_id=get_request_id(request),
             details=exc.details,
+            recovery=exc.recovery,
         ),
     )
 

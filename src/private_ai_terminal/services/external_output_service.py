@@ -7,6 +7,9 @@ from typing import Any
 from private_ai_terminal.api.config import Settings
 from private_ai_terminal.db.uow import SQLiteUnitOfWork
 from private_ai_terminal.domain.errors import AppError
+from private_ai_terminal.domain.request_context import RequestContext
+from private_ai_terminal.services.external_api_config_service import ExternalApiConfigService
+from private_ai_terminal.services.request_scope_service import RequestScopeService
 
 
 class ExternalOutputService:
@@ -27,7 +30,29 @@ class ExternalOutputService:
         output_kind: str = "assistant_raw",
         raw_output_snapshot: dict[str, Any] | None = None,
         request_id: str | None = None,
+        request_context: RequestContext | None = None,
     ) -> dict[str, Any]:
+        if request_context is not None:
+            if conversation_id is not None:
+                RequestScopeService(self._settings).assert_conversation_access(request_context, conversation_id, mutation=True)
+            elif external_api_config_id is not None:
+                ExternalApiConfigService(self._settings).get_config(
+                    external_api_config_id, request_context=request_context, mutation=True
+                )
+            else:
+                with SQLiteUnitOfWork(self._settings.database_path) as scope_uow:
+                    assert scope_uow.model_instances is not None
+                    scoped_model = scope_uow.model_instances.get(model_instance_id)
+                    scope_uow.commit()
+                if scoped_model is None:
+                    raise AppError("PTA-MODEL-0404", "Model instance not found.", 404)
+                owner_space_id = scoped_model.get("owner_space_id")
+                if owner_space_id is None and not request_context.is_root_scope:
+                    raise AppError("PTA-CHAT-SCOPE-0403", "The external output is outside the active caller scope.", 403)
+                if owner_space_id is not None:
+                    RequestScopeService(self._settings).assert_space_access(
+                        request_context, str(owner_space_id), mutation=True
+                    )
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.model_instances is not None
             assert uow.external_model_outputs is not None
@@ -78,9 +103,25 @@ class ExternalOutputService:
         source_core_ai_type: str | None = None,
         target_core_ai_type: str | None = None,
         request_id: str | None = None,
+        request_context: RequestContext | None = None,
     ) -> dict[str, Any]:
         if not summary_text.strip():
             raise AppError("PTA-M15-OUTPUT-1002", "Third-person summary text is required.", 400)
+        if request_context is not None:
+            with SQLiteUnitOfWork(self._settings.database_path) as scope_uow:
+                assert scope_uow.external_model_outputs is not None
+                scoped_output = scope_uow.external_model_outputs.require(external_model_output_id)
+                scope_uow.commit()
+            if scoped_output.get("conversation_id"):
+                RequestScopeService(self._settings).assert_conversation_access(
+                    request_context, str(scoped_output["conversation_id"]), mutation=True
+                )
+            elif scoped_output.get("external_api_config_id"):
+                ExternalApiConfigService(self._settings).get_config(
+                    str(scoped_output["external_api_config_id"]), request_context=request_context, mutation=True
+                )
+            elif not request_context.is_root_scope:
+                raise AppError("PTA-CHAT-SCOPE-0403", "The external output is outside the active caller scope.", 403)
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.external_model_outputs is not None
             assert uow.third_person_summary_slots is not None

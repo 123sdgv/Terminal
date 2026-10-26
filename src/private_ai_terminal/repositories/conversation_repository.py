@@ -58,17 +58,38 @@ class ConversationRepository:
             raise KeyError(conversation_id)
         return row
 
-    def list_conversations(self, *, limit: int = 30, status: str = "active") -> list[dict[str, Any]]:
+    def list_conversations(
+        self,
+        *,
+        limit: int = 30,
+        status: str = "active",
+        space_ids: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
         safe_limit = max(1, min(int(limit), 200))
-        rows = self._connection.execute(
-            """
-            SELECT * FROM conversations
-            WHERE status = ?
-            ORDER BY updated_at DESC, created_at DESC, id DESC
-            LIMIT ?
-            """,
-            (status, safe_limit),
-        ).fetchall()
+        if space_ids is not None:
+            if not space_ids:
+                return []
+            ordered_ids = sorted(space_ids)
+            placeholders = ",".join("?" for _ in ordered_ids)
+            rows = self._connection.execute(
+                f"""
+                SELECT * FROM conversations
+                WHERE status = ? AND space_id IN ({placeholders})
+                ORDER BY updated_at DESC, created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (status, *ordered_ids, safe_limit),
+            ).fetchall()
+        else:
+            rows = self._connection.execute(
+                """
+                SELECT * FROM conversations
+                WHERE status = ?
+                ORDER BY updated_at DESC, created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (status, safe_limit),
+            ).fetchall()
         return [self._conversation_row(row) for row in rows]
 
 
@@ -249,7 +270,7 @@ class ConversationRepository:
             """
             SELECT * FROM messages
             WHERE conversation_id = ? AND branch_id = ? AND status != 'deleted_soft'
-            ORDER BY created_at, id
+            ORDER BY created_at, rowid
             """,
             (conversation_id, branch_id),
         ).fetchall()
@@ -257,7 +278,7 @@ class ConversationRepository:
 
     def list_all_messages(self, conversation_id: str) -> list[dict[str, Any]]:
         rows = self._connection.execute(
-            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at, id",
+            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at, rowid",
             (conversation_id,),
         ).fetchall()
         return [self._message_row(row) for row in rows]

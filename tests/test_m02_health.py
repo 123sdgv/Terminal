@@ -39,5 +39,5 @@ def test_health_reports_latest_database_after_upgrade(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     database = response.json()["components"]["database"]
-    assert database["database_schema"] == "20260629_0022_m29_mcp_compat"
+    assert database["database_schema"] == "20260801_0039_v42_worldbook_contracts"
     assert database["is_latest"] is True

@@ -18,7 +18,7 @@ from private_ai_terminal.services.pending_change_service import PendingChangeSer
 from private_ai_terminal.services.reference_bridge_service import ReferenceBridgeService
 from private_ai_terminal.services.space_service import SpaceService
 
-LATEST_M14 = "20260629_0022_m29_mcp_compat"
+LATEST_M14 = "20260801_0039_v42_worldbook_contracts"
 
 
 def make_settings(tmp_path: Path) -> Settings:
@@ -89,7 +89,7 @@ def test_m14_migration_adds_reference_bridge_table_and_health(tmp_path: Path) ->
         close_quietly(connection)
     assert "reference_bridges" in tables
     health = TestClient(create_app(settings)).get("/health").json()
-    assert health["business_features"]["reference_bridge"] == "implemented_in_m14"
+    assert health["business_features"]["reference_bridge"] == "v42_selection_sessions_and_frozen_txt_in_data01_r2"
 
 
 def test_session_bridge_context_builder_sends_snapshot_and_context_detail_metadata(tmp_path: Path) -> None:

@@ -236,6 +236,116 @@ class ModelInstanceService:
             uow.commit()
         return after
 
+    def apply_pending_item(
+        self,
+        uow: SQLiteUnitOfWork,
+        pending: dict[str, Any],
+        item: dict[str, Any],
+    ) -> dict[str, Any]:
+        assert uow.model_instances is not None
+        assert uow.core_ai_identities is not None
+        assert uow.audit_logs is not None
+        payload = dict(item.get("apply_payload") or {})
+        action_type = str(item.get("action_type") or "")
+        actor_id = pending.get("proposed_by_actor_id")
+        actor_type = str(pending.get("proposed_by_actor_type") or "system")
+        if action_type == "model_instance.create":
+            api_key_ref = str(payload.get("api_key_ref_id") or "")
+            self._validate_instance_input(
+                provider_name=str(payload.get("provider_name") or ""),
+                upstream_model_id=str(payload.get("upstream_model_id") or ""),
+                user_display_name=str(payload.get("user_display_name") or ""),
+                system_identity_type=str(payload.get("system_identity_type") or "none"),
+                core_ai_binding=payload.get("core_ai_binding"),
+                runtime_role=str(payload.get("runtime_role") or "none"),
+                owner_scope_type=str(payload.get("owner_scope_type") or "none"),
+                owner_space_id=payload.get("owner_space_id"),
+                owner_object_id=payload.get("owner_object_id"),
+                enabled=bool(payload.get("enabled", True)),
+                is_default_for_binding=bool(payload.get("is_default_for_binding", False)),
+                max_context_messages=int(payload.get("max_context_messages", 40)),
+                max_input_tokens=payload.get("max_input_tokens"),
+                max_output_tokens=payload.get("max_output_tokens"),
+            )
+            model_instance_id = uow.model_instances.create(
+                provider_name=str(payload["provider_name"]).strip(),
+                api_base_url=str(payload.get("api_base_url") or "").strip(),
+                api_key_ref=api_key_ref,
+                upstream_model_id=str(payload["upstream_model_id"]).strip(),
+                user_display_name=str(payload["user_display_name"]).strip(),
+                system_identity_type=str(payload["system_identity_type"]),
+                core_ai_binding=payload.get("core_ai_binding"),
+                runtime_role=str(payload["runtime_role"]),
+                owner_scope_type=str(payload["owner_scope_type"]),
+                owner_space_id=payload.get("owner_space_id"),
+                owner_object_id=payload.get("owner_object_id"),
+                enabled=bool(payload.get("enabled", True)),
+                is_default_for_binding=False,
+                max_context_messages=int(payload.get("max_context_messages", 40)),
+                max_input_tokens=payload.get("max_input_tokens"),
+                max_output_tokens=payload.get("max_output_tokens"),
+                allowed_memory_layers=list(payload.get("allowed_memory_layers") or []),
+                allowed_object_ids=list(payload.get("allowed_object_ids") or []),
+                allowed_tools=list(payload.get("allowed_tools") or []),
+                capability_policy=dict(payload.get("capability_policy") or {}),
+                cost_profile=dict(payload.get("cost_profile") or {}),
+                metadata=dict(payload.get("metadata") or {}),
+            )
+            if bool(payload.get("is_default_for_binding", False)):
+                binding = payload.get("core_ai_binding")
+                assert binding is not None
+                self._switch_default_inside_uow(
+                    uow,
+                    model_instance_id=model_instance_id,
+                    core_ai_binding=str(binding),
+                    actor_id=str(actor_id) if actor_id else None,
+                    request_id=None,
+                )
+            after = self._require_model_instance(uow, model_instance_id)
+            uow.audit_logs.insert_event(
+                log_type="mutation_log",
+                action_type="model_instance.create",
+                event_name="model_instance.created.v2",
+                actor_type=actor_type, actor_id=actor_id,
+                target_type="model_instances", target_id=model_instance_id,
+                scope_space_id=pending.get("scope_space_id"),
+                risk_level=str(pending.get("risk_level") or "yellow"), decision="confirm",
+                privacy_level="redacted_snapshot", status="success", user_confirmed=True,
+                output_data={"model_instance_id": model_instance_id, "system_identity_type": after["system_identity_type"]},
+                metadata={"pending_change_id": pending["id"], "pending_action_item_id": item["id"]},
+            )
+            return {"applied": True, "model_instance": after}
+        model_instance_id = str(payload.get("model_instance_id") or item.get("target_id") or "")
+        before = self._require_model_instance(uow, model_instance_id)
+        if action_type in {"model_instance.set_enabled", "model_instance.enable", "model_instance.disable"}:
+            enabled = bool(payload.get("enabled"))
+            uow.model_instances.set_enabled(model_instance_id, enabled=enabled)
+            if not enabled and before["is_default_for_binding"] and before["core_ai_binding"] is not None:
+                uow.core_ai_identities.set_current_model_instance(str(before["core_ai_binding"]), None)
+            after = self._require_model_instance(uow, model_instance_id)
+        elif action_type == "model_instance.make_default":
+            if before["system_identity_type"] != "core_ai" or before["core_ai_binding"] is None:
+                raise AppError("PTA-MODEL-1007", "Only Core AI instances can become core defaults.", 400)
+            self._switch_default_inside_uow(
+                uow,
+                model_instance_id=model_instance_id,
+                core_ai_binding=str(before["core_ai_binding"]),
+                actor_id=str(actor_id) if actor_id else None,
+                request_id=None,
+            )
+            after = self._require_model_instance(uow, model_instance_id)
+        else:
+            raise AppError("PTA-MODEL-PENDING-0501", "Unsupported model registry pending action.", 501)
+        uow.audit_logs.insert_event(
+            log_type="mutation_log", action_type=action_type, event_name=f"{action_type}.applied.v2",
+            actor_type=actor_type, actor_id=actor_id, target_type="model_instances", target_id=model_instance_id,
+            scope_space_id=pending.get("scope_space_id"), risk_level=str(pending.get("risk_level") or "yellow"),
+            decision="confirm", privacy_level="redacted_snapshot", status="success", user_confirmed=True,
+            before=before, after=after,
+            metadata={"pending_change_id": pending["id"], "pending_action_item_id": item["id"]},
+        )
+        return {"applied": True, "model_instance": after}
+
     def list_core_ai_identities(self) -> list[dict[str, Any]]:
         with SQLiteUnitOfWork(self._settings.database_path) as uow:
             assert uow.core_ai_identities is not None

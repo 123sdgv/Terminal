@@ -35,10 +35,29 @@ def create_core(settings: Settings) -> dict:
     )
 
 
+
+def create_project_via_permission(client: TestClient, payload: dict, key: str) -> dict:
+    proposed = client.post("/api/projects", json=payload, headers={"X-Idempotency-Key": key})
+    assert proposed.status_code == 200, proposed.text
+    pending_id = proposed.json()["pending_change"]["id"]
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    return applied.json()["pending_change"]["apply_result"]["project"]
+
+
+def confirm_apply_pending(client: TestClient, response) -> dict:
+    assert response.status_code == 200, response.text
+    pending_id = response.json()["pending_change"]["id"]
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    return applied.json()["pending_change"]["apply_result"]
+
 def test_m29_imports_common_mcpservers_json_and_redacts_secrets(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
-    project = client.post("/api/projects", json={"name": "MCP Project"}).json()["project"]
+    project = create_project_via_permission(client, {"name": "MCP Project"}, "m29-project-import-v1")
 
     payload = {
         "project_id": project["id"],
@@ -57,38 +76,49 @@ def test_m29_imports_common_mcpservers_json_and_redacts_secrets(tmp_path: Path) 
             }
         },
     }
-    response = client.post("/api/mcp-config-imports", json=payload)
-    assert response.status_code == 200
-    imported = response.json()["mcp_servers"]
+    response = client.post(
+        "/api/mcp-config-imports", json=payload, headers={"X-Idempotency-Key": "m29-import-v1"}
+    )
+    assert client.get("/api/mcp-servers", params={"project_id": project["id"]}).json()["mcp_servers"] == []
+    applied_import = confirm_apply_pending(client, response)
+    imported = applied_import["mcp_servers"]
     assert {item["transport_type"] for item in imported} == {"stdio", "sse"}
     stdio_server = next(item for item in imported if item["transport_type"] == "stdio")
     assert stdio_server["env"]["MCP_API_KEY"] == "***"
     remote_server = next(item for item in imported if item["transport_type"] == "sse")
     assert remote_server["headers"]["Authorization"] == "***"
-    assert response.json()["mcp_config_import"]["status"] == "succeeded"
+    assert applied_import["mcp_config_import"]["status"] == "succeeded"
 
 
 def test_m29_diagnostics_and_tool_cache_allow_degraded_schema(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
-    server = client.post(
-        "/api/mcp-servers",
-        json={"name": "local stdio", "transport_type": "stdio", "command": "uvx", "args": ["mcp-server-demo"]},
-    ).json()["mcp_server"]
+    server = confirm_apply_pending(
+        client,
+        client.post(
+            "/api/mcp-servers",
+            json={"name": "local stdio", "transport_type": "stdio", "command": "uvx", "args": ["mcp-server-demo"]},
+            headers={"X-Idempotency-Key": "m29-server-diagnostics-v1"},
+        ),
+    )["mcp_server"]
 
     diagnostic = client.post(f"/api/mcp-servers/{server['id']}/diagnose", json={"stderr_excerpt": "demo stderr"}).json()
     assert diagnostic["mcp_connection_diagnostic"]["status"] == "degraded"
     assert diagnostic["mcp_connection_diagnostic"]["metadata"]["real_network_or_process_started"] is False
 
-    tools = client.patch(
-        f"/api/mcp-servers/{server['id']}/tools-cache",
-        json={
-            "tools": [
-                {"name": "read_file", "description": "Read a file", "inputSchema": {"type": "object"}},
-                {"name": "delete_file", "description": "Dangerous", "inputSchema": "not a dict"},
-            ]
-        },
-    ).json()["mcp_server_tools"]
+    tools = confirm_apply_pending(
+        client,
+        client.patch(
+            f"/api/mcp-servers/{server['id']}/tools-cache",
+            json={
+                "tools": [
+                    {"name": "read_file", "description": "Read a file", "inputSchema": {"type": "object"}},
+                    {"name": "delete_file", "description": "Dangerous", "inputSchema": "not a dict"},
+                ]
+            },
+            headers={"X-Idempotency-Key": "m29-tools-cache-diagnostics-v1"},
+        ),
+    )["mcp_server_tools"]
     assert len(tools) == 2
     bad_tool = next(item for item in tools if item["tool_name"] == "delete_file")
     assert bad_tool["schema_status"] == "degraded"
@@ -101,12 +131,23 @@ def test_m29_invocation_requires_approval_before_result_and_context(tmp_path: Pa
     conversation = ConversationService(settings).create_conversation(space_id="space-app-room-area", title="mcp context")
     ConversationService(settings).add_message(conversation_id=conversation["id"], role="user", content="Use an MCP result.")
     client = TestClient(create_app(settings))
-    project = client.post("/api/projects", json={"name": "MCP Context Project"}).json()["project"]
-    server = client.post(
-        "/api/mcp-servers",
-        json={"project_id": project["id"], "name": "manual mcp", "transport_type": "streamable_http", "url": "http://127.0.0.1:9000/mcp"},
-    ).json()["mcp_server"]
-    client.patch(f"/api/mcp-servers/{server['id']}/tools-cache", json={"tools": [{"name": "lookup", "inputSchema": {"type": "object"}}]})
+    project = create_project_via_permission(client, {"name": "MCP Context Project"}, "m29-project-context-v1")
+    server = confirm_apply_pending(
+        client,
+        client.post(
+            "/api/mcp-servers",
+            json={"project_id": project["id"], "name": "manual mcp", "transport_type": "streamable_http", "url": "http://127.0.0.1:9000/mcp"},
+            headers={"X-Idempotency-Key": "m29-server-context-v1"},
+        ),
+    )["mcp_server"]
+    confirm_apply_pending(
+        client,
+        client.patch(
+            f"/api/mcp-servers/{server['id']}/tools-cache",
+            json={"tools": [{"name": "lookup", "inputSchema": {"type": "object"}}]},
+            headers={"X-Idempotency-Key": "m29-tools-cache-context-v1"},
+        ),
+    )
     invocation = client.post(
         f"/api/mcp-servers/{server['id']}/tool-invocations",
         json={
@@ -144,10 +185,11 @@ def test_m29_invocation_requires_approval_before_result_and_context(tmp_path: Pa
         )
     )
     text = "\n".join(item["content_snapshot"] for item in result.items_included)
-    assert "MCP tool result: lookup" in text
-    assert "does not grant extra file, memory" in text
-    assert result.context_badge_summary["mcp_tool_result_count"] == 1
-    assert result.context_badge_summary["mcp_tool_results_used"] is True
+    assert "MCP lookup result text." not in text
+    assert finished["execution_mode"] == "legacy_untrusted"
+    assert finished["metadata"]["client_result_body_trusted"] is False
+    assert result.context_badge_summary["mcp_tool_result_count"] == 0
+    assert result.context_badge_summary["mcp_tool_results_used"] is False
 
 
 def test_m29_external_model_needs_explicit_mcp_tool_results_grant(tmp_path: Path) -> None:
@@ -183,9 +225,10 @@ def test_m29_shell_health_and_static_markers(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
     health = client.get("/health").json()
-    assert health["business_features"]["v312_mcp_compat"] == "implemented_in_m29_stdio_streamable_http_sse_registry"
+    assert health["business_features"]["v312_mcp_compat"] == "implemented_in_mcp01_registry_plus_server_owned_stdio_streamable_http"
     shell = client.get("/api/shell/bootstrap").json()
-    assert shell["shell"]["v312_mcp_compat"] == "implemented_in_m29_compatibility_first"
+    assert shell["shell"]["v312_mcp_compat"] == "implemented_in_mcp01_registry_plus_trusted_runner"
+    assert shell["shell"]["v42_trusted_mcp_runner"] == "implemented_in_mcp01_server_owned_stdio_streamable_http"
     assert shell["permission_status_summary"]["mcp_tool_invocation_requires_confirmation"] is True
     root = Path(__file__).resolve().parents[1]
     html = (root / "src/private_ai_terminal/web/static/index.html").read_text(encoding="utf-8")

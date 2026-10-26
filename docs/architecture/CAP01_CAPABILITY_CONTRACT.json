@@ -1,0 +1,51 @@
+{
+  "schema_version": "v42-capability-contract/v1",
+  "stage": "V42-BE-CAP-01-R1",
+  "migration": "20260730_0030_v42_capability_registry",
+  "layers": [
+    "configured",
+    "mounted",
+    "turn_enabled",
+    "actual_called"
+  ],
+  "inheritance": "none",
+  "registry_scope": "root_only",
+  "binding_scope": "same_space_or_root",
+  "write_gateway": "permission_kernel_pending_change",
+  "idempotency_header": "X-Idempotency-Key",
+  "tables": [
+    "capability_registry",
+    "space_capability_bindings",
+    "turn_capability_selections",
+    "capability_invocations",
+    "capability_effective_snapshots"
+  ],
+  "public_read_routes": [
+    "GET /api/capabilities/registry",
+    "GET /api/capabilities/registry/{capability_key}",
+    "GET /api/capabilities/spaces/{space_id}/bindings",
+    "GET /api/capabilities/turns/{turn_id}/selection",
+    "GET /api/capabilities/effective",
+    "GET /api/capabilities/invocations"
+  ],
+  "public_write_routes": [
+    "POST /api/capabilities/registry",
+    "PATCH /api/capabilities/registry/{capability_key}",
+    "POST /api/capabilities/spaces/{space_id}/bindings",
+    "DELETE /api/capabilities/spaces/{space_id}/bindings/{capability_key}",
+    "PUT /api/capabilities/turns/{turn_id}/selection"
+  ],
+  "no_public_invocation_creation_route": true,
+  "invocation_receipts": "internal_adapter_only",
+  "sensitive_body_policy": "hash_and_shape_metadata_only",
+  "honest_seed_status": {
+    "web_search": "available_trusted_provider_requires_config_and_explicit_grant",
+    "mcp_tool_results": "shell",
+    "media_assets": "shell",
+    "skill_runtime": "disabled",
+    "python_sandbox": "available_not_production_ready",
+    "cli_runtime": "available_sidecar_disabled"
+  },
+  "frontend_modified": false,
+  "production_sidecar_enabled": false
+}

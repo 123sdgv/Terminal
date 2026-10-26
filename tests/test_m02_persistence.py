@@ -61,6 +61,23 @@ def test_empty_database_upgrades_to_latest_schema(tmp_path: Path) -> None:
         "20260629_0020_m28_media_voice",
         "20260629_0021_m30_alive_memory",
         "20260629_0022_m29_mcp_compat",
+        "20260723_0023_m31_cli_runtime",
+        "20260723_0024_m35_cli_orchestrator",
+        "20260728_0025_v42_artifact_archive",
+        "20260728_0026_v42_reference_bridge_packages",
+        "20260728_0027_v42_retention_purge",
+        "20260730_0028_v42_notebook_access",
+        "20260730_0029_v42_permission_kernel",
+        "20260730_0030_v42_capability_registry",
+        "20260731_0031_v42_memory_recall",
+        "20260731_0032_v42_capability_context_results",
+        "20260731_0033_v42_trusted_runtime_results",
+        "20260731_0034_v42_cli_runtime_readiness",
+        "20260731_0035_v42_trusted_search_provider",
+        "20260731_0036_v42_trusted_mcp_runner",
+        "20260731_0037_v42_trusted_media_provider",
+        "20260801_0038_v42_skill_contracts",
+        "20260801_0039_v42_worldbook_contracts",
     ]
     assert runner.status()["is_latest"] is True
     assert {
@@ -120,6 +137,11 @@ def test_empty_database_upgrades_to_latest_schema(tmp_path: Path) -> None:
         "media_tool_configs",
         "media_assets",
         "media_tasks",
+        "cli_sessions",
+        "cli_runs",
+        "cli_events",
+        "cli_change_sets",
+        "cli_change_files",
     }.issubset(table_names(database_path))
 
 
@@ -298,11 +320,147 @@ def test_reversible_migration_downgrade_is_available_for_isolated_drill(tmp_path
 
     downgraded = runner.downgrade_latest_for_restore_drill()
 
-    assert downgraded == "20260629_0022_m29_mcp_compat"
+    assert downgraded == "20260801_0039_v42_worldbook_contracts"
     names = table_names(database_path)
-    assert "mcp_servers" not in names
-    assert "mcp_server_tools" not in names
-    assert "mcp_tool_invocations" not in names
+    assert "cli_runtime_readiness_reports" in names
+    assert "capability_context_results" in names
+    connection = connect_sqlite(database_path)
+    try:
+        session_columns = {row["name"] for row in connection.execute("PRAGMA table_info(cli_sessions)")}
+        search_columns = {row["name"] for row in connection.execute("PRAGMA table_info(search_runs)")}
+        mcp_server_columns = {row["name"] for row in connection.execute("PRAGMA table_info(mcp_servers)")}
+        mcp_invocation_columns = {row["name"] for row in connection.execute("PRAGMA table_info(mcp_tool_invocations)")}
+        media_task_columns = {row["name"] for row in connection.execute("PRAGMA table_info(media_tasks)")}
+        sandbox_columns = {row["name"] for row in connection.execute("PRAGMA table_info(python_sandbox_jobs)")}
+        cli_columns = {row["name"] for row in connection.execute("PRAGMA table_info(cli_runs)")}
+    finally:
+        close_quietly(connection)
+    assert "readiness_report_id" in session_columns
+    assert "execution_mode" in search_columns
+    assert "capability_context_result_id" in search_columns
+    assert "env_key_refs_json" in mcp_server_columns
+    assert "execution_mode" in mcp_invocation_columns
+    assert "execution_mode" in media_task_columns
+    assert "worldbook_entries" not in names
+    assert "worldbook_versions" not in names
+    assert "skill_definitions" in names
+    assert "skill_versions" in names
+    assert "space_skill_bindings" in names
+    assert "skill_runs" in names
+    assert "capability_invocation_id" in sandbox_columns
+    assert "capability_context_result_id" in sandbox_columns
+    assert "capability_invocation_id" in cli_columns
+    assert "capability_context_result_id" in cli_columns
+    assert runner.downgrade_latest_for_restore_drill() == "20260801_0038_v42_skill_contracts"
+    names = table_names(database_path)
+    assert "skill_definitions" not in names
+    assert "skill_versions" not in names
+    assert "space_skill_bindings" not in names
+    assert "skill_runs" not in names
+    assert runner.downgrade_latest_for_restore_drill() == "20260731_0037_v42_trusted_media_provider"
+    connection = connect_sqlite(database_path)
+    try:
+        media_task_columns = {row["name"] for row in connection.execute("PRAGMA table_info(media_tasks)")}
+    finally:
+        close_quietly(connection)
+    assert "execution_mode" not in media_task_columns
+    assert runner.downgrade_latest_for_restore_drill() == "20260731_0036_v42_trusted_mcp_runner"
+    assert runner.downgrade_latest_for_restore_drill() == "20260731_0035_v42_trusted_search_provider"
+    connection = connect_sqlite(database_path)
+    try:
+        search_columns = {row["name"] for row in connection.execute("PRAGMA table_info(search_runs)")}
+    finally:
+        close_quietly(connection)
+    assert "execution_mode" not in search_columns
+    assert runner.downgrade_latest_for_restore_drill() == "20260731_0034_v42_cli_runtime_readiness"
+    names = table_names(database_path)
+    assert "cli_runtime_readiness_reports" not in names
+    assert runner.downgrade_latest_for_restore_drill() == "20260731_0033_v42_trusted_runtime_results"
+    connection = connect_sqlite(database_path)
+    try:
+        sandbox_columns = {row["name"] for row in connection.execute("PRAGMA table_info(python_sandbox_jobs)")}
+        cli_columns = {row["name"] for row in connection.execute("PRAGMA table_info(cli_runs)")}
+    finally:
+        close_quietly(connection)
+    assert "capability_invocation_id" not in sandbox_columns
+    assert "capability_context_result_id" not in sandbox_columns
+    assert "capability_invocation_id" not in cli_columns
+    assert "capability_context_result_id" not in cli_columns
+    assert "memory_recall_configs" in names
+    assert "memory_recall_runs" in names
+    assert "memory_recall_candidates" in names
+    assert "future_hooks" in names
+    assert "capability_registry" in names
+    assert "space_capability_bindings" in names
+    assert "turn_capability_selections" in names
+    assert "capability_invocations" in names
+    assert "capability_effective_snapshots" in names
+    assert "pending_action_items" in names
+    assert "permission_confirmation_items" in names
+    assert "pending_execution_reviews" in names
+    assert "write_command_receipts" in names
+    assert "notebook_access_requests" in names
+    assert "notebook_access_grants" in names
+    assert "notebook_read_sessions" in names
+
+    assert runner.downgrade_latest_for_restore_drill() == "20260731_0032_v42_capability_context_results"
+    names = table_names(database_path)
+    assert "capability_context_results" not in names
+    assert "memory_recall_configs" in names
+
+    assert runner.downgrade_latest_for_restore_drill() == "20260731_0031_v42_memory_recall"
+    names = table_names(database_path)
+    assert "memory_recall_configs" not in names
+    assert "memory_recall_runs" not in names
+    assert "memory_recall_candidates" not in names
+    assert "future_hooks" not in names
+    assert "capability_registry" in names
+
+    assert runner.downgrade_latest_for_restore_drill() == "20260730_0030_v42_capability_registry"
+    names = table_names(database_path)
+    assert "capability_registry" not in names
+    assert "space_capability_bindings" not in names
+    assert "turn_capability_selections" not in names
+    assert "capability_invocations" not in names
+    assert "capability_effective_snapshots" not in names
+    assert "pending_action_items" in names
+    assert "permission_confirmation_items" in names
+    assert "pending_execution_reviews" in names
+    assert "write_command_receipts" in names
+
+    assert runner.downgrade_latest_for_restore_drill() == "20260730_0029_v42_permission_kernel"
+    names = table_names(database_path)
+    assert "pending_action_items" not in names
+    assert "permission_confirmation_items" not in names
+    assert "pending_execution_reviews" not in names
+    assert "write_command_receipts" not in names
+    assert "notebook_access_requests" in names
+    assert "notebook_access_grants" in names
+    assert "notebook_read_sessions" in names
+
+    assert runner.downgrade_latest_for_restore_drill() == "20260730_0028_v42_notebook_access"
+    names = table_names(database_path)
+    assert "conversation_artifacts" in names
+    assert "artifact_versions" in names
+    assert "retention_review_jobs" in names
+    assert "reference_bridge_sessions" in names
+    assert "reference_bridge_selections" in names
+    assert "reference_bridge_packages" in names
+    assert "reference_bridge_package_items" in names
+    assert "purge_transactions" in names
+    assert "notebook_access_requests" not in names
+    assert "notebook_access_grants" not in names
+    assert "notebook_read_sessions" not in names
+    assert "purge_transaction_items" in names
+    assert "cli_orchestrator_tasks" in names
+    assert "cli_sessions" in names
+    assert "cli_runs" in names
+    assert "cli_events" in names
+    assert "cli_change_sets" in names
+    assert "cli_change_files" in names
+    assert "mcp_servers" in names
+    assert "mcp_server_tools" in names
+    assert "mcp_tool_invocations" in names
     assert "corridor_notes" in names
     assert "state_digests" in names
     assert "memory_edges" in names
@@ -345,7 +503,7 @@ def test_reversible_migration_downgrade_is_available_for_isolated_drill(tmp_path
     assert "message_versions" in names
     assert "model_instances" in names
     assert "core_ai_identities" in names
-    assert runner.status()["current_version"] == "20260629_0021_m30_alive_memory"
+    assert runner.status()["current_version"] == "20260728_0027_v42_retention_purge"
 
 
 def test_prompt_repository_creates_versions_without_overwriting_old_content(tmp_path: Path) -> None:

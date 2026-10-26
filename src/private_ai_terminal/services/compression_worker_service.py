@@ -156,6 +156,180 @@ class CompressionWorkerService:
             uow.commit()
         return after
 
+    def preflight_config_create(
+        self,
+        *,
+        model_instance_id: str,
+        config_key: str,
+        name: str,
+        runtime_role: str,
+        task_type: str,
+        prompt_template: str = "",
+        output_schema: dict[str, Any] | None = None,
+        temperature: float = 0.0,
+        max_tokens: int = 600,
+        timeout_seconds: float = 25.0,
+        fallback_strategy: str = "skip_compression",
+        enabled: bool = True,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        self._validate_config_input(
+            config_key=config_key,
+            name=name,
+            runtime_role=runtime_role,
+            task_type=task_type,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout_seconds=timeout_seconds,
+        )
+        with SQLiteUnitOfWork(self._settings.database_path) as uow:
+            assert uow.model_instances is not None
+            model = uow.model_instances.get(model_instance_id)
+            uow.commit()
+        if model is None:
+            raise AppError("PTA-MODEL-0404", "Model instance not found.", 404)
+        self._require_compression_worker(model)
+        return {
+            "model_instance_id": model_instance_id,
+            "config_key": config_key.strip(),
+            "name": name.strip(),
+            "runtime_role": runtime_role,
+            "task_type": task_type,
+            "prompt_template": prompt_template,
+            "output_schema": output_schema or self.default_output_schema(task_type),
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "timeout_seconds": timeout_seconds,
+            "fallback_strategy": fallback_strategy,
+            "enabled": bool(enabled),
+            "metadata": metadata or {"non_thinking_prompt": True},
+        }
+
+    def preflight_config_update(self, config_id: str, patch: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        before = self.get_config(config_id)
+        safe_patch = {key: value for key, value in patch.items() if value is not None}
+        merged = {**before, **safe_patch}
+        self._validate_config_input(
+            config_key=str(before["config_key"]),
+            name=str(merged["name"]),
+            runtime_role=str(before["runtime_role"]),
+            task_type=str(before["task_type"]),
+            temperature=float(merged["temperature"]),
+            max_tokens=int(merged["max_tokens"]),
+            timeout_seconds=float(merged["timeout_seconds"]),
+        )
+        return before, safe_patch
+
+    def apply_pending_item(
+        self,
+        uow: SQLiteUnitOfWork,
+        pending: dict[str, Any],
+        item: dict[str, Any],
+    ) -> dict[str, Any]:
+        action_type = str(item.get("action_type") or "")
+        payload = dict(item.get("apply_payload") or {})
+        actor_type = str(pending.get("proposed_by_actor_type") or "system")
+        actor_id = pending.get("proposed_by_actor_id")
+        assert uow.compression_configs is not None
+        assert uow.model_instances is not None
+        assert uow.audit_logs is not None
+        if action_type == "compression_config.create":
+            self._validate_config_input(
+                config_key=str(payload.get("config_key") or ""),
+                name=str(payload.get("name") or ""),
+                runtime_role=str(payload.get("runtime_role") or ""),
+                task_type=str(payload.get("task_type") or ""),
+                temperature=float(payload.get("temperature", 0.0)),
+                max_tokens=int(payload.get("max_tokens", 600)),
+                timeout_seconds=float(payload.get("timeout_seconds", 25.0)),
+            )
+            model_instance_id = str(payload.get("model_instance_id") or "")
+            model = uow.model_instances.get(model_instance_id)
+            if model is None:
+                raise AppError("PTA-MODEL-0404", "Model instance not found.", 404)
+            self._require_compression_worker(model)
+            config = uow.compression_configs.create(
+                model_instance_id=model_instance_id,
+                config_key=str(payload["config_key"]).strip(),
+                name=str(payload["name"]).strip(),
+                runtime_role=str(payload["runtime_role"]),
+                task_type=str(payload["task_type"]),
+                provider_name=str(model["provider_name"]),
+                upstream_model_id=str(model["upstream_model_id"]),
+                prompt_template=str(payload.get("prompt_template") or ""),
+                output_schema=dict(payload.get("output_schema") or self.default_output_schema(str(payload["task_type"]))),
+                temperature=float(payload.get("temperature", 0.0)),
+                max_tokens=int(payload.get("max_tokens", 600)),
+                timeout_seconds=float(payload.get("timeout_seconds", 25.0)),
+                json_repair_limit=1,
+                fallback_strategy=str(payload.get("fallback_strategy") or "skip_compression"),
+                enabled=bool(payload.get("enabled", True)),
+                metadata=dict(payload.get("metadata") or {"non_thinking_prompt": True}),
+            )
+            uow.audit_logs.insert_event(
+                log_type="local_compression_call_log",
+                action_type="compression_config_create",
+                event_name="compression.config.created.v2",
+                actor_type=actor_type,
+                actor_id=actor_id,
+                target_type="local_compression_configs",
+                target_id=str(config["id"]),
+                risk_level="yellow",
+                status="success",
+                request_id=pending.get("request_id"),
+                after=config,
+                metadata={"pending_change_id": pending["id"], "formal_write_gateway": "perm01"},
+            )
+            return {"applied": True, "framework": action_type, "compression_config": config}
+        if action_type == "compression_config.update":
+            config_id = str(payload.get("config_id") or item.get("target_id") or "")
+            before = uow.compression_configs.get(config_id)
+            if before is None:
+                raise AppError("PTA-M16-CONFIG-0404", "Compression config not found.", 404)
+            if dict(item.get("before") or {}) != before:
+                raise AppError("PTA-PENDING-STALE-0409", "Compression configuration changed after proposal.", 409)
+            patch = dict(payload.get("patch") or {})
+            safe_patch = {key: value for key, value in patch.items() if value is not None}
+            merged = {**before, **safe_patch}
+            self._validate_config_input(
+                config_key=str(before["config_key"]),
+                name=str(merged["name"]),
+                runtime_role=str(before["runtime_role"]),
+                task_type=str(before["task_type"]),
+                temperature=float(merged["temperature"]),
+                max_tokens=int(merged["max_tokens"]),
+                timeout_seconds=float(merged["timeout_seconds"]),
+            )
+            after = uow.compression_configs.update(
+                config_id,
+                name=safe_patch.get("name"),
+                prompt_template=safe_patch.get("prompt_template"),
+                output_schema=safe_patch.get("output_schema"),
+                temperature=safe_patch.get("temperature"),
+                max_tokens=safe_patch.get("max_tokens"),
+                timeout_seconds=safe_patch.get("timeout_seconds"),
+                fallback_strategy=safe_patch.get("fallback_strategy"),
+                enabled=safe_patch.get("enabled"),
+                metadata=safe_patch.get("metadata"),
+            )
+            uow.audit_logs.insert_event(
+                log_type="local_compression_call_log",
+                action_type="compression_config_update",
+                event_name="compression.config.updated.v2",
+                actor_type=actor_type,
+                actor_id=actor_id,
+                target_type="local_compression_configs",
+                target_id=config_id,
+                risk_level="yellow",
+                status="success",
+                request_id=pending.get("request_id"),
+                before=before,
+                after=after,
+                metadata={"pending_change_id": pending["id"], "formal_write_gateway": "perm01"},
+            )
+            return {"applied": True, "framework": action_type, "compression_config": after}
+        raise AppError("PTA-PENDING-1004", "No compression configuration applier exists for this change type.", 501)
+
     def run_task(
         self,
         *,

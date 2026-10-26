@@ -295,7 +295,7 @@ class ArchitectureContractTests(unittest.TestCase):
         for marker in forbidden_runtime_markers:
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, source_text)
-        self.assertEqual("20260629_0022_m29_mcp_compat", MANIFEST["database_migration"])
+        self.assertEqual("20260801_0039_v42_worldbook_contracts", MANIFEST["database_migration"])
 
     def test_no_forbidden_implementation_placeholders(self) -> None:
         forbidden = [re.compile(r"\bTODO\b", re.IGNORECASE), re.compile(r"^\s*pass\s*$", re.MULTILINE)]

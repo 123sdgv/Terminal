@@ -75,4 +75,51 @@ export const api = {
   listAuditLogs: () => apiFetch("/api/audit-logs?limit=100"),
   createBackup: () => apiFetch("/api/backup-transfer/backups", { method: "POST", body: JSON.stringify({ reason: "frontend manual backup" }) }),
   createExport: () => apiFetch("/api/backup-transfer/exports", { method: "POST", body: JSON.stringify({ redacted: true, reason: "frontend redacted export" }) }),
+
+  sessionContext: () => apiFetch("/api/session/context"),
+  sessionRoot: () => apiFetch("/api/session/context/root", { method: "POST", body: "{}" }),
+  sessionSwitch: (spaceId) => apiFetch("/api/session/context/switch", { method: "POST", body: JSON.stringify({ space_id: spaceId }) }),
+
+  cliDoctor: (workspaceRoot = "") => {
+    const query = workspaceRoot ? `?workspace_root=${encodeURIComponent(workspaceRoot)}` : "";
+    return apiFetch(`/api/cli/doctor${query}`);
+  },
+  cliDoctorCheck: (workspaceRoot) => apiFetch("/api/cli/doctor/check", {
+    method: "POST",
+    body: JSON.stringify({ workspace_root: workspaceRoot, execute_protocol_probe: true }),
+  }),
+  cliReadiness: (workspaceRoot, executeProtocolProbe = true) => apiFetch("/api/cli/readiness/check", {
+    method: "POST",
+    body: JSON.stringify({ workspace_root: workspaceRoot, execute_protocol_probe: executeProtocolProbe }),
+  }),
+  listCliSessions: () => apiFetch("/api/cli/sessions"),
+  getCliSession: (id) => apiFetch(`/api/cli/sessions/${encodeURIComponent(id)}`),
+  endCliSession: (id) => apiFetch(`/api/cli/sessions/${encodeURIComponent(id)}/end`, { method: "POST", body: "{}" }),
+  listCliRuns: (sessionId = "") => apiFetch(`/api/cli/runs${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`),
+  getCliRun: (id) => apiFetch(`/api/cli/runs/${encodeURIComponent(id)}`),
+  listCliEvents: (id, afterSequence = 0) => apiFetch(`/api/cli/runs/${encodeURIComponent(id)}/events?after_sequence=${encodeURIComponent(afterSequence)}`),
+  cancelCliRun: (id) => apiFetch(`/api/cli/runs/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),
+
+  listCliTasks: () => apiFetch("/api/cli-orchestrator/tasks"),
+  getCliTask: (id) => apiFetch(`/api/cli-orchestrator/tasks/${encodeURIComponent(id)}`),
+  createCliTask: (payload) => apiFetch("/api/cli-orchestrator/tasks", { method: "POST", body: JSON.stringify(payload) }),
+  confirmCliTask: (id) => apiFetch(`/api/cli-orchestrator/tasks/${encodeURIComponent(id)}/confirm`, { method: "POST", body: "{}" }),
+  rejectCliTask: (id) => apiFetch(`/api/cli-orchestrator/tasks/${encodeURIComponent(id)}/reject`, { method: "POST", body: "{}" }),
+  cancelCliTask: (id) => apiFetch(`/api/cli-orchestrator/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),
+  grantCliResult: (id) => apiFetch(`/api/cli-orchestrator/tasks/${encodeURIComponent(id)}/result-context/grant`, {
+    method: "POST",
+    body: JSON.stringify({ confirm: true }),
+  }),
+  revokeCliResult: (id) => apiFetch(`/api/cli-orchestrator/tasks/${encodeURIComponent(id)}/result-context/revoke`, { method: "POST", body: "{}" }),
+
+  getCliChangeSet: (id) => apiFetch(`/api/cli/change-sets/${encodeURIComponent(id)}`),
+  reviewCliChangeSet: (id, approvedFileIds) => apiFetch(`/api/cli/change-sets/${encodeURIComponent(id)}/review`, {
+    method: "POST",
+    body: JSON.stringify({ approved_file_ids: approvedFileIds, confirm: true }),
+  }),
+  rejectCliChangeSet: (id, reason = "") => apiFetch(`/api/cli/change-sets/${encodeURIComponent(id)}/reject`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  }),
+  applyCliChangeSet: (id) => apiFetch(`/api/cli/change-sets/${encodeURIComponent(id)}/apply`, { method: "POST", body: "{}" }),
 };

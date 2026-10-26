@@ -11,7 +11,7 @@ from private_ai_terminal.services.conversation_service import ConversationServic
 from private_ai_terminal.services.database_service import DatabaseService
 from private_ai_terminal.services.model_instance_service import ModelInstanceService
 
-LATEST_M08_M09 = "20260629_0022_m29_mcp_compat"
+LATEST_M08_M09 = "20260801_0039_v42_worldbook_contracts"
 
 
 def make_settings(tmp_path: Path) -> Settings:
@@ -109,6 +109,7 @@ def test_spoofed_room_external_model_cannot_call_core_mainline(tmp_path: Path) -
     response = client.post(
         "/api/core-ai/claude/current-model",
         json={"model_instance_id": spoof["id"]},
+        headers={"X-Idempotency-Key": "m08-spoof-current-model"},
     )
     assert response.status_code == 400
 

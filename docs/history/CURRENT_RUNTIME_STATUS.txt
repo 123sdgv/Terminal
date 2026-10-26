@@ -1,7 +1,26 @@
-Private AI Terminal v3.12 M30 runtime status
-latest_schema=20260629_0022_m29_mcp_compat
-static_check=passed
-format_check=passed
-pytest_batches=191 passed, 1 warning, 112 subtests passed
-unittest=20 tests OK
-m29_mcp=deferred_for_compatibility_first_design
+Private AI Terminal v4.2 PROMPT-01-R1 runtime status
+backend_version=0.39.0
+latest_schema=20260801_0039_v42_worldbook_contracts
+system_protocol_policy_version=v42-prompt01-v1
+system_protocol_backend_owned=true
+system_protocol_authority_grant=false
+system_protocol_identity_source=persisted_model_instance_binding_only
+system_protocol_capability_source=same_space_same_turn_registry
+system_protocol_without_turn=fail_closed_empty
+system_protocol_context_source=system_identity
+system_prompt_purpose=system_task_guidance
+system_prompt_versions_immutable=true
+system_prompt_root_inheritance=false
+system_prompt_can_expand_permissions=false
+system_protocol_historical_ctx_recalculation=false
+worldbook_matching_rule=unicode_casefold_substring
+grok_build_attestation_policy_version=v42-grok01-v1
+tui_manifest_policy_version=v42-tui01-v1
+skill_runtime_contract_only=true
+room_backend_extension_interface=space_skill_bindings
+final_frontend=false
+visual_design=false
+complete_interaction=false
+tui_appearance=false
+concrete_room=false
+ai_sandbox_game_room=false

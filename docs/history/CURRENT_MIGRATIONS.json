@@ -1,6 +1,6 @@
 {
-  "latest": "20260629_0022_m29_mcp_compat",
-  "count": 22,
+  "latest": "20260801_0039_v42_worldbook_contracts",
+  "count": 39,
   "migrations": [
     {
       "version": "20260625_0001_m02_base_persistence",
@@ -89,6 +89,74 @@
     {
       "version": "20260629_0022_m29_mcp_compat",
       "name": "M29 MCP compatibility registry and invocation records"
+    },
+    {
+      "version": "20260723_0023_m31_cli_runtime",
+      "name": "M31 controlled CLI sessions, runs, events, and change sets"
+    },
+    {
+      "version": "20260723_0024_m35_cli_orchestrator",
+      "name": "M35 Chat Orchestrator controlled CLI tasks and context grants"
+    },
+    {
+      "version": "20260728_0025_v42_artifact_archive",
+      "name": "V42 Artifact Kernel and conversation archive foundation"
+    },
+    {
+      "version": "20260728_0026_v42_reference_bridge_packages",
+      "name": "V42 Reference Bridge selection sessions and frozen TXT packages"
+    },
+    {
+      "version": "20260728_0027_v42_retention_purge",
+      "name": "V42 retention review and transactional Artifact purge"
+    },
+    {
+      "version": "20260730_0028_v42_notebook_access",
+      "name": "V42 controlled private Notebook access"
+    },
+    {
+      "version": "20260730_0029_v42_permission_kernel",
+      "name": "V42 unified permission kernel pending actions and execution review"
+    },
+    {
+      "version": "20260730_0030_v42_capability_registry",
+      "name": "V42 capability registry, explicit mounts, turn enablement, and invocation receipts"
+    },
+    {
+      "version": "20260731_0031_v42_memory_recall",
+      "name": "V42 MEM-01 hybrid recall and memory debug"
+    },
+    {
+      "version": "20260731_0032_v42_capability_context_results",
+      "name": "V42 unified capability result receipts and explicit context grants"
+    },
+    {
+      "version": "20260731_0033_v42_trusted_runtime_results",
+      "name": "V42 trusted Python Sandbox and CLI runtime receipt links"
+    },
+    {
+      "version": "20260731_0034_v42_cli_runtime_readiness",
+      "name": "V42 CLI Sidecar readiness attestations and session binding"
+    },
+    {
+      "version": "20260731_0035_v42_trusted_search_provider",
+      "name": "V42 trusted Search Provider execution and receipt links"
+    },
+    {
+      "version": "20260731_0036_v42_trusted_mcp_runner",
+      "name": "V42 trusted MCP runner execution and context receipts"
+    },
+    {
+      "version": "20260731_0037_v42_trusted_media_provider",
+      "name": "V42 trusted Media Provider execution and context receipts"
+    },
+    {
+      "version": "20260801_0038_v42_skill_contracts",
+      "name": "V42 Skill workflow contracts, Space bindings, and frozen contract-only plans"
+    },
+    {
+      "version": "20260801_0039_v42_worldbook_contracts",
+      "name": "V42 versioned worldbook entries, deterministic triggers, and CTX provenance"
     }
   ]
 }

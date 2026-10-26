@@ -286,6 +286,35 @@ class AliveMemoryRepository:
             raise KeyError(digest_id)
         return self._digest_row(row)
 
+    def update_state_digest(
+        self,
+        digest_id: str,
+        *,
+        title: str | None = None,
+        content_text: str | None = None,
+        source_snapshot: dict[str, Any] | None = None,
+        status: str | None = None,
+        stale_after: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        assignments = ["updated_at = ?"]
+        params: list[Any] = [utc_now()]
+        for column, value in [("title", title), ("content_text", content_text), ("status", status), ("stale_after", stale_after)]:
+            if value is not None:
+                assignments.append(f"{column} = ?")
+                params.append(value.strip() if isinstance(value, str) and column in {"title", "content_text"} else value)
+        if source_snapshot is not None:
+            ensure_json_serializable(source_snapshot)
+            assignments.append("source_snapshot_json = ?")
+            params.append(to_json_text(source_snapshot))
+        if metadata is not None:
+            ensure_json_serializable(metadata)
+            assignments.append("metadata_json = ?")
+            params.append(to_json_text(metadata))
+        params.append(digest_id)
+        self._connection.execute(f"UPDATE state_digests SET {', '.join(assignments)} WHERE id = ?", params)
+        return self.require_state_digest(digest_id)
+
     def list_state_digests(
         self,
         *,

@@ -2,6 +2,9 @@ import { api } from "./modules/api.js";
 import { state, resetRuntimeState } from "./modules/state.js";
 import { hydrateIcons, icon } from "./modules/icons.js";
 import {
+  configureTerminalWorkspace, openTerminalWorkspace, leaveTerminalWorkspace,
+} from "./modules/terminal.js";
+import {
   $, $$, escapeHtml, flattenSpaces, valueJson, metadata, formatTime, toast,
   setLoading, openModal, closeModals, closeMenus, placePopover, renderContextMenu,
   dynamicForm, renderEmpty, autoGrowTextarea,
@@ -24,10 +27,16 @@ void renderProjectFilesPanel; void renderModelRolePanel; void renderModelSwitchP
 const CORE_LABELS = { gpt: "ChatGPT", gemini: "Gemini", claude: "Claude", grok: "Grok" };
 
 async function init() {
+  applySavedTheme();
   hydrateIcons();
   bindGlobalEvents();
+  configureTerminalWorkspace({
+    ensureConversation,
+    getActiveModelId: () => state.activeModelInstanceId,
+  });
   await reloadAll();
   $("#app").dataset.loading = "false";
+  updateConnectionPill(true);
 }
 
 async function reloadAll() {
@@ -51,6 +60,7 @@ async function reloadAll() {
     if (state.activeConversationId) await openConversation(state.activeConversationId, { preserveProject: false });
     else renderEmptyChat();
   } catch (error) {
+    updateConnectionPill(false);
     toast(`载入失败：${error.message}`, "error", 6000);
     renderEmptyChat("无法载入后端数据，请查看启动窗口中的报错。");
   } finally {
@@ -82,6 +92,11 @@ async function loadFrontendSettings() {
 function bindGlobalEvents() {
   document.addEventListener("click", onDocumentClick);
   document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      openCommandPalette();
+      return;
+    }
     if (event.key === "Escape") {
       closeMenus();
       closeModals();
@@ -113,6 +128,7 @@ function bindGlobalEvents() {
   $("#fetch-models-button").addEventListener("click", () => fetchProviderModels(false));
   $("#test-connection-button").addEventListener("click", () => fetchProviderModels(true));
   $("#project-view").addEventListener("click", onProjectViewClick);
+  $("#command-palette-input").addEventListener("input", filterCommandPalette);
 }
 
 async function onDocumentClick(event) {
@@ -136,9 +152,13 @@ async function onDocumentClick(event) {
 }
 
 async function handleAction(action, node, event) {
+  if (node.closest("#command-palette")) closeModals();
   const handlers = {
     "sidebar-toggle": toggleSidebar,
     "new-chat": newChat,
+    "open-terminal": openTerminalWorkspace,
+    "open-command-palette": openCommandPalette,
+    "toggle-theme": toggleTheme,
     "search-chat": searchChats,
     "open-settings": () => openSettings("general"),
     "open-mcp": openMcpPanel,
@@ -268,6 +288,7 @@ async function selectModel(modelId, coreType) {
 }
 
 function renderEmptyChat(message = "从这里开始。") {
+  showChatSurface();
   state.activeProjectId = null;
   $("#project-view").hidden = true;
   $("#chat-view").hidden = false;
@@ -355,6 +376,7 @@ async function refreshConversations() {
 
 async function openConversation(id, { preserveProject = false } = {}) {
   closeMenus();
+  showChatSurface();
   setLoading(true, "正在打开对话");
   try {
     const view = await api.conversationView(id);
@@ -583,6 +605,11 @@ async function createProject() {
 
 async function openProject(projectId) {
   closeMenus();
+  leaveTerminalWorkspace();
+  state.activeView = "project";
+  $("#terminal-view").hidden = true;
+  $("#chat-form").hidden = false;
+  setActiveNavView("chat");
   const project = state.projects.find((item) => String(item.id) === String(projectId));
   if (!project) return toast("项目不存在或已删除。", "error");
   state.activeProjectId = project.id;
@@ -1114,6 +1141,67 @@ function handleTool(tool) {
     "upload-image": "图片登记后端已存在，二进制上传流程将在下一阶段接入。",
   };
   toast(messages[tool] || `${tool} 已切换`);
+}
+
+
+function showChatSurface() {
+  leaveTerminalWorkspace();
+  state.activeView = "chat";
+  $("#terminal-view").hidden = true;
+  $("#chat-form").hidden = false;
+  setActiveNavView("chat");
+}
+
+function setActiveNavView(view) {
+  $$("[data-nav-view]").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.navView === view);
+  });
+}
+
+function updateConnectionPill(connected) {
+  const pill = $("#connection-pill");
+  const label = $("#connection-label");
+  if (pill) pill.dataset.state = connected ? "connected" : "error";
+  if (label) label.textContent = connected ? "本机后端" : "后端离线";
+}
+
+function applySavedTheme() {
+  const saved = window.localStorage.getItem("pta.gui.theme") || "system";
+  state.theme = ["system", "light", "dark"].includes(saved) ? saved : "system";
+  applyTheme(state.theme);
+}
+
+function toggleTheme() {
+  const order = ["system", "light", "dark"];
+  const index = order.indexOf(state.theme);
+  state.theme = order[(index + 1) % order.length];
+  window.localStorage.setItem("pta.gui.theme", state.theme);
+  applyTheme(state.theme);
+  const labels = { system: "跟随系统", light: "浅色", dark: "深色" };
+  toast(`外观：${labels[state.theme]}`, "success");
+}
+
+function applyTheme(theme) {
+  const resolved = theme === "system"
+    ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+    : theme;
+  document.documentElement.dataset.theme = resolved;
+  $("#app")?.setAttribute("data-theme", theme);
+}
+
+function openCommandPalette() {
+  const input = $("#command-palette-input");
+  if (input) input.value = "";
+  filterCommandPalette();
+  openModal("#command-palette");
+  window.setTimeout(() => input?.focus(), 0);
+}
+
+function filterCommandPalette() {
+  const query = ($("#command-palette-input")?.value || "").trim().toLowerCase();
+  $$("#command-palette-list button").forEach((button) => {
+    button.hidden = Boolean(query) && !button.textContent.toLowerCase().includes(query);
+  });
 }
 
 // Copy buttons use event delegation after rendered messages.

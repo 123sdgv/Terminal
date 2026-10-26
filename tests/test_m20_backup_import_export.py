@@ -17,7 +17,7 @@ from private_ai_terminal.services.database_service import DatabaseService
 from private_ai_terminal.services.memory_service import MemoryService
 from private_ai_terminal.services.space_service import SpaceService
 
-LATEST_M20 = "20260629_0022_m29_mcp_compat"
+LATEST_M20 = "20260801_0039_v42_worldbook_contracts"
 
 
 def make_settings(tmp_path: Path) -> Settings:
@@ -54,7 +54,7 @@ def test_m20_migration_adds_transfer_audit_tables(tmp_path: Path) -> None:
         tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     finally:
         close_quietly(conn)
-    assert {"backup_package_manifests", "data_transfer_records"}.issubset(tables)
+    assert {"backup_package_manifests", "data_transfer_records", "pending_external_executions"}.issubset(tables)
 
 
 def test_consistent_backup_has_manifest_checksums_and_restores_to_new_path(tmp_path: Path) -> None:
@@ -149,13 +149,73 @@ def test_m20_api_and_cli_entry_points_are_registered(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     app = create_app(settings)
     client = TestClient(app)
-    response = client.post("/api/backup-transfer/backups", json={"backup_dir": str(tmp_path / "api-packages")})
-    assert response.status_code == 200
-    package_path = response.json()["package_path"]
+    package_dir = tmp_path / "api-packages"
+    response = client.post(
+        "/api/backup-transfer/backups",
+        json={"backup_dir": str(package_dir)},
+        headers={"X-Idempotency-Key": "m20-api-backup-v1"},
+    )
+    assert response.status_code == 200, response.text
+    pending_id = response.json()["pending_change"]["id"]
+    assert not package_dir.exists()
+
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    authorized = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert authorized.status_code == 200, authorized.text
+    assert authorized.json()["pending_change"]["apply_result"]["execution_authorized"] is True
+    assert not package_dir.exists()
+
+    executed = client.post(f"/api/backup-transfer/executions/{pending_id}")
+    assert executed.status_code == 200, executed.text
+    execution = executed.json()["external_execution"]
+    assert execution["status"] == "succeeded"
+    package_path = execution["result"]["result"]["package_path"]
+    assert Path(package_path).exists()
+
+    replay = client.post(f"/api/backup-transfer/executions/{pending_id}")
+    assert replay.status_code == 200
+    assert replay.json()["idempotent_replay"] is True
+
     validation = client.post("/api/backup-transfer/validate", json={"package_path": package_path})
     assert validation.status_code == 200
     assert validation.json()["ok"] is True
 
+
+
+def test_portable_export_excludes_private_notebooks_and_requires_redaction(tmp_path: Path) -> None:
+    settings = upgrade(tmp_path)
+    sentinel = "NOTEBOOK_EXPORT_SENTINEL_V42_SEC01"
+    connection = connect_sqlite(settings.database_path)
+    try:
+        page_id = connection.execute("SELECT id FROM private_notebook_pages ORDER BY id LIMIT 1").fetchone()[0]
+        connection.execute("UPDATE private_notebook_pages SET summary = ? WHERE id = ?", (sentinel, page_id))
+        connection.execute(
+            "INSERT INTO private_notebook_blocks(id, notebook_id, page_id, block_type, content, summary, importance, status, is_collapsed, sort_order, created_at, updated_at, metadata_json) "
+            "SELECT 'v42-sec01-block', notebook_id, id, 'paragraph', ?, '', 'normal', 'active', 0, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '{}' "
+            "FROM private_notebook_pages WHERE id = ?",
+            (sentinel, page_id),
+        )
+        connection.commit()
+    finally:
+        close_quietly(connection)
+
+    service = BackupTransferService(settings)
+    exported = service.export_data_package(tmp_path / "exports")
+    with zipfile.ZipFile(Path(exported["package_path"])) as zf:
+        payload_text = zf.read("export/export.json").decode("utf-8")
+        payload = json.loads(payload_text)
+    assert sentinel not in payload_text
+    assert not any(table.startswith("private_notebook") for table in payload["tables"])
+    assert not any(table.startswith("private_notebook") for table in exported["manifest"]["scope"]["tables"])
+    assert all(row.get("space_type") != "core_ai_private_notebook" for row in payload["tables"]["spaces"])
+
+    with pytest.raises(AppError) as raw_error:
+        service.export_data_package(tmp_path / "raw-export", redacted=False)
+    assert raw_error.value.code == "PTA-EXPORT-0403"
+
+    with pytest.raises(AppError) as notebook_error:
+        service.export_data_package(tmp_path / "notebook-export", tables=["messages", "private_notebook_pages"])
+    assert notebook_error.value.code == "PTA-EXPORT-0403"
 
 def test_migration_drill_creates_backup_restore_and_empty_import_evidence(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
@@ -165,3 +225,39 @@ def test_migration_drill_creates_backup_restore_and_empty_import_evidence(tmp_pa
     assert Path(result["restore"]["target_database_path"]).exists()
     assert Path(result["export"]["package_path"]).exists()
     assert Path(result["empty_import_database"]).exists()
+
+def test_backup_transfer_online_api_refuses_live_database_restore_before_pending_write(tmp_path: Path) -> None:
+    settings = upgrade(tmp_path)
+    service = BackupTransferService(settings)
+    backup = service.create_consistent_backup(tmp_path / "packages")
+    client = TestClient(create_app(settings))
+    response = client.post(
+        "/api/backup-transfer/restore",
+        json={
+            "package_path": backup["package_path"],
+            "restore_path": str(settings.database_path),
+            "allow_overwrite": True,
+        },
+        headers={"X-Idempotency-Key": "m20-live-restore-denied-v1"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "PTA-BACKUP-OFFLINE-0409"
+
+    conn = connect_sqlite(settings.database_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM pending_changes WHERE idempotency_key = ?", ("m20-live-restore-denied-v1",)).fetchone()[0] == 0
+    finally:
+        close_quietly(conn)
+
+
+def test_backup_transfer_validation_preflight_can_be_read_only(tmp_path: Path) -> None:
+    settings = upgrade(tmp_path)
+    service = BackupTransferService(settings)
+    backup = service.create_consistent_backup(tmp_path / "packages")
+    before_manifest_count = table_count(settings.database_path, "backup_package_manifests")
+    before_log_count = table_count(settings.database_path, "logs")
+    result = service.validate_package(Path(backup["package_path"]), record=False)
+    assert result["ok"] is True
+    assert table_count(settings.database_path, "backup_package_manifests") == before_manifest_count
+    assert table_count(settings.database_path, "logs") == before_log_count
+

@@ -8,7 +8,14 @@ from types import TracebackType
 
 from private_ai_terminal.db.connection import close_quietly, connect_sqlite, immediate_transaction
 from private_ai_terminal.repositories.audit_repository import AuditRepository
+from private_ai_terminal.repositories.artifact_repository import (
+    ArtifactRepository,
+    FileRepository,
+    RetentionReviewRepository,
+    PurgeTransactionRepository,
+)
 from private_ai_terminal.repositories.alive_memory_repository import AliveMemoryRepository
+from private_ai_terminal.repositories.memory_recall_repository import MemoryRecallRepository
 from private_ai_terminal.repositories.backup_repository import BackupRepository
 from private_ai_terminal.repositories.api_key_repository import ApiKeyRefRepository, ProviderInvocationRecordRepository
 from private_ai_terminal.repositories.context_repository import ContextBuildRepository
@@ -21,6 +28,23 @@ from private_ai_terminal.repositories.external_api_config_repository import (
     ExternalApiConfigRepository,
     ExternalModelOutputRepository,
 )
+from private_ai_terminal.repositories.cli_repository import (
+    CliChangeFileRepository,
+    CliChangeSetRepository,
+    CliEventRepository,
+    CliRunRepository,
+    CliSessionRepository,
+)
+from private_ai_terminal.repositories.cli_orchestrator_repository import CliOrchestratorTaskRepository
+from private_ai_terminal.repositories.cli_readiness_repository import CliRuntimeReadinessRepository
+from private_ai_terminal.repositories.capability_repository import (
+    CapabilityContextResultRepository,
+    CapabilityInvocationRepository,
+    CapabilityRepository,
+    CapabilitySnapshotRepository,
+    SpaceCapabilityBindingRepository,
+    TurnCapabilitySelectionRepository,
+)
 from private_ai_terminal.repositories.compression_config_repository import (
     CompressionConfigRepository,
     CompressionTaskRepository,
@@ -29,8 +53,13 @@ from private_ai_terminal.repositories.log_repository import LogRepository
 from private_ai_terminal.repositories.memory_repository import MemoryRepository
 from private_ai_terminal.repositories.public_memory_repository import PublicMemoryRepository
 from private_ai_terminal.repositories.pending_change_repository import (
+    PendingActionItemRepository,
     PendingChangeRepository,
+    PendingExecutionReviewRepository,
+    PendingExternalExecutionRepository,
+    PermissionConfirmationItemRepository,
     PermissionConfirmationRepository,
+    WriteCommandReceiptRepository,
 )
 from private_ai_terminal.repositories.policy_repository import PolicyDecisionRepository
 from private_ai_terminal.repositories.model_instance_repository import (
@@ -73,9 +102,13 @@ from private_ai_terminal.repositories.provider_role_repository import (
     ProviderGroupRepository,
 )
 from private_ai_terminal.repositories.private_notebook_repository import PrivateNotebookRepository
+from private_ai_terminal.repositories.notebook_access_repository import NotebookAccessRepository
 from private_ai_terminal.repositories.reference_bridge_repository import ReferenceBridgeRepository
+from private_ai_terminal.repositories.reference_bridge_package_repository import ReferenceBridgePackageRepository
 from private_ai_terminal.repositories.settings_repository import SettingsRepository
 from private_ai_terminal.repositories.space_repository import SpaceRepository
+from private_ai_terminal.repositories.skill_repository import SkillRepository
+from private_ai_terminal.repositories.worldbook_repository import WorldbookRepository
 
 
 class SQLiteUnitOfWork:
@@ -92,7 +125,16 @@ class SQLiteUnitOfWork:
         self.policy_decisions: PolicyDecisionRepository | None = None
         self.pending_changes: PendingChangeRepository | None = None
         self.permission_confirmations: PermissionConfirmationRepository | None = None
+        self.pending_action_items: PendingActionItemRepository | None = None
+        self.permission_confirmation_items: PermissionConfirmationItemRepository | None = None
+        self.pending_execution_reviews: PendingExecutionReviewRepository | None = None
+        self.pending_external_executions: PendingExternalExecutionRepository | None = None
+        self.write_command_receipts: WriteCommandReceiptRepository | None = None
         self.backups: BackupRepository | None = None
+        self.files: FileRepository | None = None
+        self.artifacts: ArtifactRepository | None = None
+        self.retention_reviews: RetentionReviewRepository | None = None
+        self.purge_transactions: PurgeTransactionRepository | None = None
         self.spaces: SpaceRepository | None = None
         self.model_instances: ModelInstanceRepository | None = None
         self.memories: MemoryRepository | None = None
@@ -105,9 +147,18 @@ class SQLiteUnitOfWork:
         self.third_person_summary_slots: ThirdPersonSummarySlotRepository | None = None
         self.context_builds: ContextBuildRepository | None = None
         self.private_notebooks: PrivateNotebookRepository | None = None
+        self.notebook_access: NotebookAccessRepository | None = None
         self.reference_bridges: ReferenceBridgeRepository | None = None
+        self.reference_bridge_packages: ReferenceBridgePackageRepository | None = None
         self.external_api_configs: ExternalApiConfigRepository | None = None
         self.external_model_outputs: ExternalModelOutputRepository | None = None
+        self.cli_sessions: CliSessionRepository | None = None
+        self.cli_runs: CliRunRepository | None = None
+        self.cli_events: CliEventRepository | None = None
+        self.cli_change_sets: CliChangeSetRepository | None = None
+        self.cli_change_files: CliChangeFileRepository | None = None
+        self.cli_orchestrator_tasks: CliOrchestratorTaskRepository | None = None
+        self.cli_runtime_readiness: CliRuntimeReadinessRepository | None = None
         self.compression_configs: CompressionConfigRepository | None = None
         self.compression_tasks: CompressionTaskRepository | None = None
         self.provider_groups: ProviderGroupRepository | None = None
@@ -128,11 +179,20 @@ class SQLiteUnitOfWork:
         self.media_assets: MediaAssetRepository | None = None
         self.media_tasks: MediaTaskRepository | None = None
         self.alive_memory: AliveMemoryRepository | None = None
+        self.memory_recall: MemoryRecallRepository | None = None
         self.mcp_servers: MCPServerRepository | None = None
         self.mcp_config_imports: MCPConfigImportRepository | None = None
         self.mcp_connection_diagnostics: MCPDiagnosticRepository | None = None
         self.mcp_server_tools: MCPServerToolRepository | None = None
         self.mcp_tool_invocations: MCPToolInvocationRepository | None = None
+        self.capabilities: CapabilityRepository | None = None
+        self.space_capability_bindings: SpaceCapabilityBindingRepository | None = None
+        self.turn_capability_selections: TurnCapabilitySelectionRepository | None = None
+        self.capability_invocations: CapabilityInvocationRepository | None = None
+        self.capability_context_results: CapabilityContextResultRepository | None = None
+        self.capability_snapshots: CapabilitySnapshotRepository | None = None
+        self.skills: SkillRepository | None = None
+        self.worldbooks: WorldbookRepository | None = None
         self._transaction = None
         self._committed = False
 
@@ -147,7 +207,16 @@ class SQLiteUnitOfWork:
         self.policy_decisions = PolicyDecisionRepository(self.connection)
         self.pending_changes = PendingChangeRepository(self.connection)
         self.permission_confirmations = PermissionConfirmationRepository(self.connection)
+        self.pending_action_items = PendingActionItemRepository(self.connection)
+        self.permission_confirmation_items = PermissionConfirmationItemRepository(self.connection)
+        self.pending_execution_reviews = PendingExecutionReviewRepository(self.connection)
+        self.pending_external_executions = PendingExternalExecutionRepository(self.connection)
+        self.write_command_receipts = WriteCommandReceiptRepository(self.connection)
         self.backups = BackupRepository(self.connection)
+        self.files = FileRepository(self.connection)
+        self.artifacts = ArtifactRepository(self.connection)
+        self.retention_reviews = RetentionReviewRepository(self.connection)
+        self.purge_transactions = PurgeTransactionRepository(self.connection)
         self.spaces = SpaceRepository(self.connection)
         self.model_instances = ModelInstanceRepository(self.connection)
         self.memories = MemoryRepository(self.connection)
@@ -160,9 +229,18 @@ class SQLiteUnitOfWork:
         self.third_person_summary_slots = ThirdPersonSummarySlotRepository(self.connection)
         self.context_builds = ContextBuildRepository(self.connection)
         self.private_notebooks = PrivateNotebookRepository(self.connection)
+        self.notebook_access = NotebookAccessRepository(self.connection)
         self.reference_bridges = ReferenceBridgeRepository(self.connection)
+        self.reference_bridge_packages = ReferenceBridgePackageRepository(self.connection)
         self.external_api_configs = ExternalApiConfigRepository(self.connection)
         self.external_model_outputs = ExternalModelOutputRepository(self.connection)
+        self.cli_sessions = CliSessionRepository(self.connection)
+        self.cli_runs = CliRunRepository(self.connection)
+        self.cli_events = CliEventRepository(self.connection)
+        self.cli_change_sets = CliChangeSetRepository(self.connection)
+        self.cli_change_files = CliChangeFileRepository(self.connection)
+        self.cli_orchestrator_tasks = CliOrchestratorTaskRepository(self.connection)
+        self.cli_runtime_readiness = CliRuntimeReadinessRepository(self.connection)
         self.compression_configs = CompressionConfigRepository(self.connection)
         self.compression_tasks = CompressionTaskRepository(self.connection)
         self.provider_groups = ProviderGroupRepository(self.connection)
@@ -183,11 +261,20 @@ class SQLiteUnitOfWork:
         self.media_assets = MediaAssetRepository(self.connection)
         self.media_tasks = MediaTaskRepository(self.connection)
         self.alive_memory = AliveMemoryRepository(self.connection)
+        self.memory_recall = MemoryRecallRepository(self.connection)
         self.mcp_servers = MCPServerRepository(self.connection)
         self.mcp_config_imports = MCPConfigImportRepository(self.connection)
         self.mcp_connection_diagnostics = MCPDiagnosticRepository(self.connection)
         self.mcp_server_tools = MCPServerToolRepository(self.connection)
         self.mcp_tool_invocations = MCPToolInvocationRepository(self.connection)
+        self.capabilities = CapabilityRepository(self.connection)
+        self.space_capability_bindings = SpaceCapabilityBindingRepository(self.connection)
+        self.turn_capability_selections = TurnCapabilitySelectionRepository(self.connection)
+        self.capability_invocations = CapabilityInvocationRepository(self.connection)
+        self.capability_context_results = CapabilityContextResultRepository(self.connection)
+        self.capability_snapshots = CapabilitySnapshotRepository(self.connection)
+        self.skills = SkillRepository(self.connection)
+        self.worldbooks = WorldbookRepository(self.connection)
         return self
 
     def commit(self) -> None:

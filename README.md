@@ -1,47 +1,105 @@
-# 私人 AI 终端：前端重写 Stage 2
+# 私人 AI 终端 v4.2
 
-这是从清理版独立建立的第一套正式模块化前端。默认地址 `/` 已由新前端接管，不再加载 round5f 的大型内联脚本或 `backend_adapter_v15.js`。
+私人 AI 终端是仅在本机回环地址运行的个人 AI 工作台。正式产品包含图形界面、受控终端界面、
+本地持久化、上下文构建、记忆、Notebook、Worldbook、项目、能力注册、可信 Provider、MCP、
+Media、受限 Python Sandbox，以及 Windows 后端到 WSL CLI Engine 的受控执行链。
 
-## 本阶段目标
+## 安全边界
 
-- 保留旧 v15 中用户认可的黑白极简视觉。
-- 建立唯一正式前端入口。
-- 恢复主聊天、项目、设置、API 配置、CTX、连接桥和 MCP 的基础闭环。
-- 给 Notebook 与 Canvas 提供固定入口。
-- 在公共记忆右上角加入手动新增按钮。
-- 不使用 localStorage 作为 Notebook、Canvas、公共记忆、Room 或世界书的业务数据库。
+- 浏览器与 TUI 都是后端薄客户端，不直接访问 SQLite 或 WSL。
+- 正式配置和治理写入经过 Permission Kernel 与 Pending Change。
+- 文件修改经过 Change Set、逐文件审查、基线 Hash、快照和失败回滚。
+- Reflection 只使用 approved lesson 形成约束，不授予权限。
+- CLI Engine 只接受结构化动作，不提供任意 Shell。
+- GUI 只监听 loopback，不开放局域网或公网入口。
+- 运行时 `.env`、SQLite、字节码和凭据不进入便携发行源码。
 
-## 已实现
+## 安装
 
-- 主聊天、模型选择、聊天历史、重命名、置顶、移动到项目、删除与批量操作。
-- 真实 Core AI 聊天接口与历史 CTX 记录入口。
-- Project 新建、编辑、删除、聊天关联、数据源登记列表、上下文开关。
-- Project 上下文条数、temperature、top-p 设置持久化。
-- 设置页：常规、世界书、供应商、Room、公共记忆、数据管理、日志、备份。
-- 世界书和 Room 新增、编辑、删除；世界书启停。
-- 公共记忆手动新增、关键词/日期筛选、激活提案与归档提案。
-- API Key 安全引用、供应商模型拉取和模型实例创建。
-- 连接桥新增、列表与撤销。
-- MCP Server 新增与列表。
-- 四个 Core AI Notebook 固定入口；旧调试清理误删容器时可自动修复空容器。
-- Conversation / Project Canvas 固定入口和新增 Tab。
+从正式发行 ZIP 解压后的目录运行：
 
-## 当前边界
-
-本阶段是“可用前端基线”，不是全部高级能力的最终版本：
-
-- 文件二进制上传、解析和索引尚未接入。
-- Search Provider、STT/TTS、图片 Provider 尚未接入真实执行。
-- MCP 当前完成配置与后端审批记录，尚未实现完整工具 Runner。
-- Project 的 temperature/top-p 已保存，后续还需统一注入所有 provider 调用。
-- 旧 M13/M25 演示页和演示 Canvas Tab 在新 UI 中不展示，但本阶段不会擅自删除用户数据库中的历史记录。
-
-## 启动
-
-请阅读 [RUN_STAGE2_WINDOWS.md](RUN_STAGE2_WINDOWS.md)。启动后只打开：
-
-```text
-http://127.0.0.1:8000/
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\install_private_ai_terminal.ps1"
 ```
 
-旧地址 `/static/v4_frontend_backend_adapter.html` 已从正式运行目录移除。
+安装脚本绝不使用 `py -3`。新安装只在创建 `.venv` 时解析 `python.exe`，之后全部调用
+`.venv\Scripts\python.exe`。带 wheelhouse 的正式发行包使用 `--no-index` 离线安装。
+
+## 启动 GUI
+
+```powershell
+.\launch_private_ai_terminal.ps1
+```
+
+也可使用兼容入口：
+
+```text
+start_stage2_windows.bat
+```
+
+## 启动 TUI
+
+先启动本地后端或 GUI，再在第二个 PowerShell 窗口运行：
+
+```powershell
+.\start_tui.ps1
+```
+
+TUI 只提供 `describe`、`list_workspace`、`read_file`、`propose_patch` 和
+`long_running` 等结构化动作。
+
+## Doctor
+
+安装状态：
+
+```powershell
+.\.venv\Scripts\python.exe -m private_ai_terminal.distribution.launcher --project-root . doctor
+```
+
+CLI/WSL 就绪状态：
+
+```powershell
+.\start_backend.ps1 -Mode doctor
+```
+
+Doctor 与 readiness 都只是状态证明，不授予权限。
+
+## 备份与恢复
+
+创建一致性备份：
+
+```powershell
+.\backup_private_ai_terminal.ps1
+```
+
+恢复预检：
+
+```powershell
+.\restore_private_ai_terminal.ps1 -PackagePath "D:\path\backup.zip"
+```
+
+停机应用恢复：
+
+```powershell
+.\restore_private_ai_terminal.ps1 -PackagePath "D:\path\backup.zip" -Apply
+```
+
+恢复会校验包内容、要求显式确认、拒绝正在运行的本地监听器、创建安全备份，并使用同盘暂存、
+SQLite checkpoint、sidecar 清理、原子替换和失败回滚。
+
+## 构建 Windows 发行包
+
+从已验证源码运行：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\build_distribution.py --output-dir "D:\release-output"
+```
+
+构建器生成 Windows wheelhouse、文件清单、Release Info 和确定性 ZIP。`.env`、`.venv`、
+SQLite 运行数据、缓存和 `.git` 不会进入发行包。
+
+详细运维说明见：
+
+```text
+docs/distribution/V42_DIST01_OPERATIONS.md
+```

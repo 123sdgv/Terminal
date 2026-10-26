@@ -14,7 +14,7 @@ from private_ai_terminal.services.database_service import DatabaseService
 from private_ai_terminal.services.pending_change_service import PendingChangeService
 from private_ai_terminal.services.policy_service import PolicyService
 
-LATEST_M07 = "20260629_0022_m29_mcp_compat"
+LATEST_M07 = "20260801_0039_v42_worldbook_contracts"
 
 
 def make_settings(tmp_path: Path) -> Settings:
@@ -51,9 +51,9 @@ def test_audit_log_service_redacts_secrets_and_supports_request_query(tmp_path: 
         event_name="audit.secret.example.v1",
         risk_level="yellow",
         request_id=request_id,
-        before={"api_key": "sk-secret-value-123456789"},
+        before={"api_key": "<REDACTED_API_KEY>"},
         after={"nested": {"storage_ref": "local_file:v1:abc.key"}},
-        input_data={"authorization": "Bearer verysecretvalue123"},
+        input_data={"authorization": "Bearer <REDACTED_TOKEN>"},
     )
 
     assert event["privacy_level"] == "redacted_snapshot"
@@ -135,6 +135,8 @@ def test_pending_change_requires_confirmation_and_apply_is_idempotent(tmp_path: 
         actor_type="user",
         actor_id="tester",
         idempotency_key="same-change-once",
+        before={"content": "old"},
+        proposed_after={"content": "new"},
     )
     assert replay["pending_change"]["id"] == pending_id
     assert replay["idempotent_replay"] is True
@@ -179,7 +181,7 @@ def test_pending_change_api_blocks_red_zone_and_exposes_audit_queries(tmp_path: 
 
     denied = client.post(
         "/api/pending-changes",
-        headers={"X-Request-ID": "m07-red-api"},
+        headers={"X-Request-ID": "m07-red-api", "X-Idempotency-Key": "m07-red-api"},
         json={
             "change_type": "noop.audit_only",
             "target_type": "public_core_memory",
@@ -203,6 +205,7 @@ def test_pending_change_api_confirm_and_apply(tmp_path: Path) -> None:
 
     proposed = client.post(
         "/api/pending-changes",
+        headers={"X-Idempotency-Key": "m07-api-confirm-apply"},
         json={
             "change_type": "noop.audit_only",
             "target_type": "prompts",

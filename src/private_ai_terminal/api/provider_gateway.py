@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from private_ai_terminal.api.config import Settings
+from private_ai_terminal.domain.errors import AppError
 from private_ai_terminal.services.provider_gateway_service import ProviderGatewayService
 
 router = APIRouter(tags=["providers"])
@@ -51,15 +52,13 @@ def list_provider_models(
 
 @router.post("/api/model-instances/{model_instance_id}/provider-chat")
 def chat_with_provider(model_instance_id: str, payload: ProviderChatRequest, request: Request) -> dict[str, Any]:
-    service = ProviderGatewayService(get_settings(request))
-    return service.chat(
-        model_instance_id=model_instance_id,
-        messages=[message.model_dump() for message in payload.messages],
-        stream=payload.stream,
-        timeout_seconds=payload.timeout_seconds,
-        retry_count=payload.retry_count,
-        scenario=payload.scenario,
-        temperature=payload.temperature,
-        max_output_tokens=payload.max_output_tokens,
-        request_id=str(request.state.request_id),
+    # V42-BE-SEC-01: fail closed. A caller-supplied ``messages`` array would bypass
+    # Context Builder, CTX freezing, source permission checks, and tool-result gates.
+    # ProviderGatewayService remains available to trusted backend orchestrators only.
+    del model_instance_id, payload, request
+    raise AppError(
+        "PTA-PROVIDER-0403",
+        "Direct provider chat is disabled. Use a Context Builder controlled chat flow.",
+        403,
+        details={"required_flow": "context_builder"},
     )

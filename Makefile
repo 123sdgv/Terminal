@@ -1,7 +1,7 @@
-.PHONY: test format static compile check run db-status db-upgrade db-backup db-restore-test
+.PHONY: test format static compile verify check run db-status db-upgrade db-backup db-restore-test
 
 test:
-	python -m pytest -q
+	PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p no:cacheprovider
 
 format:
 	python scripts/check_format.py
@@ -10,9 +10,12 @@ static:
 	python scripts/static_check.py
 
 compile:
-	python -m compileall -q src tests scripts
+	python scripts/run_verification.py --steps compile
 
-check: test format static compile
+verify:
+	python scripts/run_verification.py
+
+check: verify
 
 run:
 	python scripts/run_dev.py

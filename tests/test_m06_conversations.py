@@ -10,6 +10,7 @@ from private_ai_terminal.db.connection import close_quietly, connect_sqlite
 from private_ai_terminal.domain.errors import AppError
 from private_ai_terminal.services.conversation_service import ConversationService
 from private_ai_terminal.services.database_service import DatabaseService
+from private_ai_terminal.services.model_instance_service import ModelInstanceService
 
 
 def make_settings(tmp_path: Path) -> Settings:
@@ -142,6 +143,17 @@ def test_branch_tree_persists_after_service_reopen_and_stale_edit_conflicts(tmp_
 
 def test_conversation_api_current_path_and_history_tree(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
+    ModelInstanceService(settings).create_model_instance(
+        provider_name="fake",
+        api_base_url="http://fake.local",
+        upstream_model_id="gpt-fake-main",
+        user_display_name="gpt core",
+        system_identity_type="core_ai",
+        core_ai_binding="gpt",
+        runtime_role="main_chat",
+        owner_scope_type="global",
+        is_default_for_binding=True,
+    )
     client = TestClient(create_app(settings))
     conversation_response = client.post("/api/conversations", json={"space_id": "space-app-room-area", "title": "api chat"})
     assert conversation_response.status_code == 200
@@ -151,7 +163,7 @@ def test_conversation_api_current_path_and_history_tree(tmp_path: Path) -> None:
     assert u1.status_code == 200
     message_id = u1.json()["message"]["id"]
     edit = client.patch(f"/api/messages/{message_id}/edit", json={"content": "hello edited"})
-    regen = client.post(f"/api/messages/{message_id}/regenerate", json={"assistant_content": "answer"})
+    regen = client.post(f"/api/messages/{message_id}/regenerate", json={"core_ai_type": "gpt"})
     tree = client.get(f"/api/conversations/{conversation_id}/history-tree")
 
     assert edit.status_code == 200
@@ -159,3 +171,4 @@ def test_conversation_api_current_path_and_history_tree(tmp_path: Path) -> None:
     assert tree.status_code == 200
     assert len(tree.json()["branches"]) == 2
     assert "hello edited" in str(tree.json())
+    assert "已连接本地模拟模型。收到：hello edited" in str(tree.json())

@@ -14,7 +14,7 @@ from private_ai_terminal.services.database_service import DatabaseService
 from private_ai_terminal.services.model_instance_service import ModelInstanceService
 
 
-LATEST_M04 = "20260629_0022_m29_mcp_compat"
+LATEST_M04 = "20260801_0039_v42_worldbook_contracts"
 
 
 def make_settings(tmp_path: Path) -> Settings:
@@ -165,7 +165,7 @@ def test_room_haiku_instance_cannot_get_claude_core_capabilities_and_logs_mutati
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
 
-    created = client.post(
+    proposed = client.post(
         "/api/model-instances",
         json={
             "provider_name": "openrouter",
@@ -175,10 +175,19 @@ def test_room_haiku_instance_cannot_get_claude_core_capabilities_and_logs_mutati
             "runtime_role": "creative_assistant",
             "owner_scope_type": "app_room_scoped",
             "owner_space_id": "space-app-room-area",
+            "api_key_ref": "opaque-openrouter-ref",
         },
+        headers={"X-Idempotency-Key": "m04-room-haiku-create-v1"},
     )
-    assert created.status_code == 200
-    model_instance_id = created.json()["model_instance"]["id"]
+    assert proposed.status_code == 200
+    pending_id = proposed.json()["pending_change"]["id"]
+    assert client.get("/api/model-instances", params={"include_disabled": True}).json()["model_instances"] == []
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200
+    model_instance = applied.json()["pending_change"]["apply_result"]["model_instance"]
+    model_instance_id = model_instance["id"]
+    assert model_instance["api_key_ref"] == "opaque-openrouter-ref"
 
     capabilities = client.get(f"/api/model-instances/{model_instance_id}/capabilities")
     assert capabilities.status_code == 200
@@ -188,9 +197,17 @@ def test_room_haiku_instance_cannot_get_claude_core_capabilities_and_logs_mutati
     assert capability_map["can_inherit_core_ai_mainline"] is False
     assert capability_map["can_act_as_room_external_model"] is True
 
-    disabled = client.patch(f"/api/model-instances/{model_instance_id}/disable")
+    proposed_disable = client.patch(
+        f"/api/model-instances/{model_instance_id}/disable",
+        headers={"X-Idempotency-Key": "m04-room-haiku-disable-v1"},
+    )
+    assert proposed_disable.status_code == 200
+    assert client.get(f"/api/model-instances/{model_instance_id}").json()["model_instance"]["enabled"] is True
+    disable_pending_id = proposed_disable.json()["pending_change"]["id"]
+    assert client.post(f"/api/pending-changes/{disable_pending_id}/confirm", json={}).status_code == 200
+    disabled = client.post(f"/api/pending-changes/{disable_pending_id}/apply", json={})
     assert disabled.status_code == 200
-    assert disabled.json()["model_instance"]["enabled"] is False
+    assert disabled.json()["pending_change"]["apply_result"]["model_instance"]["enabled"] is False
 
     connection = connect_sqlite(settings.database_path)
     try:
@@ -203,7 +220,9 @@ def test_room_haiku_instance_cannot_get_claude_core_capabilities_and_logs_mutati
         ]
     finally:
         close_quietly(connection)
-    assert actions == ["model_instance.create", "model_instance.disable"]
+    assert actions[0] == "model_instance.create"
+    assert "policy.decide" in actions
+    assert actions[-1] == "model_instance.disable"
 
 
 def test_core_ai_default_uniqueness_is_enforced_by_database(tmp_path: Path) -> None:

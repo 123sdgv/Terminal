@@ -35,3 +35,13 @@
 ## M15｜房间级外接 API 与作用域隔离
 
 已新增 external_api_configs、external_model_outputs、模型实例 allowed_object_ids、房间/对象级外接模型作用域校验、外接模型输出隔离与第三人称摘要候选导出。外接模型仍不得读取 public_core_memory 或任何核心 AI 私人 Notebook，且不得因上游模型名称继承核心 AI 权限。
+
+## V42-BE-MEDIA-01-R1｜可信 Media Provider
+
+| 验收 ID | 要求 | 自动证据 | 通过条件 |
+|---|---|---|---|
+| MEDIA01-001 | 可信媒体任务只能由服务器内部 Provider Adapter 执行 | `test_trusted_provider_freezes_result_requires_explicit_grant_and_same_turn_context` | 生成 Capability Invocation 与冻结结果，客户端结果体不被信任 |
+| MEDIA01-002 | 媒体二进制不得写入 SQLite 或直接进入模型上下文 | `test_upload_asset_content_is_server_owned_outside_database` | 文件由服务器所有路径保存，数据库只保存引用、大小与 SHA256 |
+| MEDIA01-003 | 搜索式“最近成功结果”不得用于媒体上下文 | Context Builder 专项测试 | 必须显式指定 task ID，并核对同一 Space、Turn、模型与结果 Hash |
+| MEDIA01-004 | Provider 网络端点和身份必须固定 | HTTP JSON Adapter 专项测试 | 远程只允许 HTTPS；响应身份必须与 Adapter 匹配 |
+| MEDIA01-005 | 失败执行不得产生可授权上下文结果 | `test_provider_failure_closes_invocation_without_context_result` | Invocation 标记失败，结果和可信 task 不落地 |

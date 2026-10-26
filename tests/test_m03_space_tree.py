@@ -62,6 +62,23 @@ def test_m03_migration_seeds_root_core_memory_app_room_areas(tmp_path: Path) -> 
         "20260629_0020_m28_media_voice",
         "20260629_0021_m30_alive_memory",
         "20260629_0022_m29_mcp_compat",
+        "20260723_0023_m31_cli_runtime",
+        "20260723_0024_m35_cli_orchestrator",
+        "20260728_0025_v42_artifact_archive",
+        "20260728_0026_v42_reference_bridge_packages",
+        "20260728_0027_v42_retention_purge",
+        "20260730_0028_v42_notebook_access",
+        "20260730_0029_v42_permission_kernel",
+        "20260730_0030_v42_capability_registry",
+        "20260731_0031_v42_memory_recall",
+        "20260731_0032_v42_capability_context_results",
+        "20260731_0033_v42_trusted_runtime_results",
+        "20260731_0034_v42_cli_runtime_readiness",
+        "20260731_0035_v42_trusted_search_provider",
+        "20260731_0036_v42_trusted_mcp_runner",
+        "20260731_0037_v42_trusted_media_provider",
+        "20260801_0038_v42_skill_contracts",
+        "20260801_0039_v42_worldbook_contracts",
     ]
     tree = SpaceService(settings).tree()
     assert len(tree) == 1
@@ -164,21 +181,36 @@ def test_archive_does_not_physical_delete_or_cascade(tmp_path: Path) -> None:
     assert restore_child_blocked.value.code == "PTA-SPACE-1007"
 
 
-def test_space_api_exposes_tree_mutations_and_errors(tmp_path: Path) -> None:
+def test_space_api_exposes_permission_gated_tree_mutations_and_errors(tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
     DatabaseService(settings).upgrade()
     client = TestClient(create_app(settings))
 
-    created = client.post(
+    proposed_create = client.post(
         "/api/spaces",
         json={"parent_id": "space-app-room-area", "space_type": "app_room", "name": "API 房间"},
+        headers={"X-Idempotency-Key": "m03-space-create-api-room-v1"},
     )
-    assert created.status_code == 200
-    room_id = created.json()["space"]["id"]
+    assert proposed_create.status_code == 200
+    assert all(node["name"] != "API 房间" for node in client.get("/api/spaces/tree").json()["spaces"])
+    create_pending_id = proposed_create.json()["pending_change"]["id"]
+    assert client.post(f"/api/pending-changes/{create_pending_id}/confirm", json={}).status_code == 200
+    applied_create = client.post(f"/api/pending-changes/{create_pending_id}/apply", json={})
+    assert applied_create.status_code == 200
+    room_id = applied_create.json()["pending_change"]["apply_result"]["space"]["id"]
 
-    moved = client.patch(f"/api/spaces/{room_id}/sort", json={"sort_order": 2})
-    assert moved.status_code == 200
-    assert moved.json()["space"]["sort_order"] == 2
+    proposed_sort = client.patch(
+        f"/api/spaces/{room_id}/sort",
+        json={"sort_order": 2},
+        headers={"X-Idempotency-Key": "m03-space-sort-api-room-v1"},
+    )
+    assert proposed_sort.status_code == 200
+    assert client.get(f"/api/spaces/{room_id}").json()["space"]["sort_order"] != 2
+    sort_pending_id = proposed_sort.json()["pending_change"]["id"]
+    assert client.post(f"/api/pending-changes/{sort_pending_id}/confirm", json={}).status_code == 200
+    applied_sort = client.post(f"/api/pending-changes/{sort_pending_id}/apply", json={})
+    assert applied_sort.status_code == 200
+    assert applied_sort.json()["pending_change"]["apply_result"]["space"]["sort_order"] == 2
 
     tree = client.get("/api/spaces/tree")
     assert tree.status_code == 200
@@ -187,6 +219,7 @@ def test_space_api_exposes_tree_mutations_and_errors(tmp_path: Path) -> None:
     rejected = client.post(
         "/api/spaces",
         json={"parent_id": room_id, "space_type": "core_ai_mainline", "name": "非法主线"},
+        headers={"X-Idempotency-Key": "m03-space-invalid-mainline-v1"},
     )
     assert rejected.status_code == 400
     assert rejected.json()["error"]["code"] == "PTA-SPACE-1011"

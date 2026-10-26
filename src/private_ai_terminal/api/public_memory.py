@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from private_ai_terminal.api.config import Settings
+from private_ai_terminal.api.request_context import get_request_context
 from private_ai_terminal.services.public_memory_service import PublicMemoryService
 
 router = APIRouter(prefix="/api/public-memory", tags=["public-memory"])
@@ -24,8 +25,6 @@ class PublicMemoryCandidateCreatePayload(BaseModel):
     source_space_id: str | None = None
     source_conversation_id: str | None = None
     source_message_id: str | None = None
-    created_by_actor_type: str = "user"
-    created_by_actor_id: str | None = None
     created_by_model_instance_id: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -38,8 +37,7 @@ class PublicMemoryRetrievePayload(BaseModel):
 
 
 class PublicMemoryProposalPayload(BaseModel):
-    actor_type: str = "user"
-    actor_id: str | None = None
+    model_config = ConfigDict(extra="ignore")
 
 
 class PublicMemoryUpdateProposalPayload(BaseModel):
@@ -48,14 +46,10 @@ class PublicMemoryUpdateProposalPayload(BaseModel):
     content: str | None = None
     card_type: str | None = None
     tags: list[str] | None = None
-    actor_type: str = "user"
-    actor_id: str | None = None
 
 
 class PublicMemoryArchiveProposalPayload(BaseModel):
     reason: str = ""
-    actor_type: str = "user"
-    actor_id: str | None = None
 
 
 def get_settings(request: Request) -> Settings:
@@ -90,8 +84,8 @@ def create_public_candidate(payload: PublicMemoryCandidateCreatePayload, request
         source_space_id=payload.source_space_id,
         source_conversation_id=payload.source_conversation_id,
         source_message_id=payload.source_message_id,
-        created_by_actor_type=payload.created_by_actor_type,
-        created_by_actor_id=payload.created_by_actor_id,
+        created_by_actor_type=get_request_context(request).actor_type,
+        created_by_actor_id=get_request_context(request).actor_id,
         created_by_model_instance_id=payload.created_by_model_instance_id,
         metadata=payload.metadata,
         request_id=str(request.state.request_id),
@@ -102,8 +96,8 @@ def create_public_candidate(payload: PublicMemoryCandidateCreatePayload, request
 def propose_public_activate(card_id: str, payload: PublicMemoryProposalPayload, request: Request) -> dict[str, Any]:
     return PublicMemoryService(get_settings(request)).propose_activate(
         card_id=card_id,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         request_id=str(request.state.request_id),
     )
 
@@ -117,8 +111,8 @@ def propose_public_update(card_id: str, payload: PublicMemoryUpdateProposalPaylo
         content=payload.content,
         card_type=payload.card_type,
         tags=payload.tags,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         request_id=str(request.state.request_id),
     )
 
@@ -128,8 +122,8 @@ def propose_public_archive(card_id: str, payload: PublicMemoryArchiveProposalPay
     return PublicMemoryService(get_settings(request)).propose_archive(
         card_id=card_id,
         reason=payload.reason,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         request_id=str(request.state.request_id),
     )
 

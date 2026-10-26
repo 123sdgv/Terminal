@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Header, Query, Request
 from pydantic import BaseModel, Field
 
 from private_ai_terminal.api.config import Settings
+from private_ai_terminal.api.request_context import require_root_scope
 from private_ai_terminal.services.compression_worker_service import CompressionWorkerService
+from private_ai_terminal.services.pending_change_service import PendingChangeService
 
 router = APIRouter(tags=["compression-workers"])
 
@@ -59,6 +61,7 @@ def list_compression_configs(
     task_type: str | None = Query(default=None),
     model_instance_id: str | None = Query(default=None),
 ) -> dict[str, Any]:
+    require_root_scope(request)
     return CompressionWorkerService(get_settings(request)).list_configs(
         include_disabled=include_disabled,
         runtime_role=runtime_role,
@@ -68,51 +71,111 @@ def list_compression_configs(
 
 
 @router.post("/api/compression-workers/configs")
-def create_compression_config(payload: CompressionConfigCreateRequest, request: Request) -> dict[str, Any]:
-    config = CompressionWorkerService(get_settings(request)).create_config(
-        model_instance_id=payload.model_instance_id,
-        config_key=payload.config_key,
-        name=payload.name,
-        runtime_role=payload.runtime_role,
-        task_type=payload.task_type,
-        prompt_template=payload.prompt_template,
-        output_schema=payload.output_schema,
-        temperature=payload.temperature,
-        max_tokens=payload.max_tokens,
-        timeout_seconds=payload.timeout_seconds,
-        fallback_strategy=payload.fallback_strategy,
-        enabled=payload.enabled,
-        metadata=payload.metadata,
+def create_compression_config(
+    payload: CompressionConfigCreateRequest,
+    request: Request,
+    idempotency_key: str = Header(alias="X-Idempotency-Key", min_length=1, max_length=200),
+) -> dict[str, Any]:
+    context = require_root_scope(request)
+    settings = get_settings(request)
+    apply_payload = CompressionWorkerService(settings).preflight_config_create(**payload.model_dump())
+    return PendingChangeService(settings).propose_change(
+        change_type="compression_config.create",
+        target_type="local_compression_configs",
+        target_id=None,
+        operation="compression_config.create",
+        scope_space_id="space-root",
+        idempotency_key=idempotency_key,
+        item_mode="single",
+        items=[{
+            "item_key": "compression-config",
+            "action_type": "compression_config.create",
+            "target_type": "local_compression_configs",
+            "target_id": None,
+            "is_required": True,
+            "before": {},
+            "proposed_after": apply_payload,
+            "apply_payload": apply_payload,
+            "metadata": {"source_api": "compression_workers"},
+        }],
+        metadata={"formal_write_gateway": "perm01", "compression_run_workflow_unchanged": True},
         request_id=str(request.state.request_id),
+        request_context=context,
     )
-    return {"compression_config": config}
 
 
 @router.get("/api/compression-workers/configs/{config_id}")
 def get_compression_config(config_id: str, request: Request) -> dict[str, Any]:
+    require_root_scope(request)
     return {"compression_config": CompressionWorkerService(get_settings(request)).get_config(config_id)}
 
 
-@router.patch("/api/compression-workers/configs/{config_id}")
-def update_compression_config(config_id: str, payload: CompressionConfigPatchRequest, request: Request) -> dict[str, Any]:
-    config = CompressionWorkerService(get_settings(request)).update_config(
-        config_id,
-        payload.model_dump(exclude_unset=True),
+def _propose_compression_update(
+    *,
+    config_id: str,
+    patch: dict[str, Any],
+    request: Request,
+    idempotency_key: str,
+) -> dict[str, Any]:
+    context = require_root_scope(request)
+    settings = get_settings(request)
+    before, safe_patch = CompressionWorkerService(settings).preflight_config_update(config_id, patch)
+    return PendingChangeService(settings).propose_change(
+        change_type="compression_config.update",
+        target_type="local_compression_configs",
+        target_id=config_id,
+        operation="compression_config.update",
+        scope_space_id="space-root",
+        idempotency_key=idempotency_key,
+        item_mode="single",
+        items=[{
+            "item_key": "compression-config-update",
+            "action_type": "compression_config.update",
+            "target_type": "local_compression_configs",
+            "target_id": config_id,
+            "is_required": True,
+            "before": before,
+            "proposed_after": {**before, **safe_patch},
+            "apply_payload": {"config_id": config_id, "patch": safe_patch},
+            "metadata": {"source_api": "compression_workers"},
+        }],
+        metadata={"formal_write_gateway": "perm01"},
         request_id=str(request.state.request_id),
+        request_context=context,
     )
-    return {"compression_config": config}
+
+
+@router.patch("/api/compression-workers/configs/{config_id}")
+def update_compression_config(
+    config_id: str,
+    payload: CompressionConfigPatchRequest,
+    request: Request,
+    idempotency_key: str = Header(alias="X-Idempotency-Key", min_length=1, max_length=200),
+) -> dict[str, Any]:
+    return _propose_compression_update(
+        config_id=config_id,
+        patch=payload.model_dump(exclude_unset=True),
+        request=request,
+        idempotency_key=idempotency_key,
+    )
 
 
 @router.patch("/api/compression-workers/configs/{config_id}/enable")
-def enable_compression_config(config_id: str, request: Request) -> dict[str, Any]:
-    config = CompressionWorkerService(get_settings(request)).update_config(config_id, {"enabled": True}, request_id=str(request.state.request_id))
-    return {"compression_config": config}
+def enable_compression_config(
+    config_id: str,
+    request: Request,
+    idempotency_key: str = Header(alias="X-Idempotency-Key", min_length=1, max_length=200),
+) -> dict[str, Any]:
+    return _propose_compression_update(config_id=config_id, patch={"enabled": True}, request=request, idempotency_key=idempotency_key)
 
 
 @router.patch("/api/compression-workers/configs/{config_id}/disable")
-def disable_compression_config(config_id: str, request: Request) -> dict[str, Any]:
-    config = CompressionWorkerService(get_settings(request)).update_config(config_id, {"enabled": False}, request_id=str(request.state.request_id))
-    return {"compression_config": config}
+def disable_compression_config(
+    config_id: str,
+    request: Request,
+    idempotency_key: str = Header(alias="X-Idempotency-Key", min_length=1, max_length=200),
+) -> dict[str, Any]:
+    return _propose_compression_update(config_id=config_id, patch={"enabled": False}, request=request, idempotency_key=idempotency_key)
 
 
 @router.post("/api/compression-workers/configs/{config_id}/run")

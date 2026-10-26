@@ -1,0 +1,59 @@
+{
+  "schema_version": "skill01-contract/v1",
+  "module_id": "V42-BE-SKILL-01-R1",
+  "database_migration": "20260801_0038_v42_skill_contracts",
+  "backend_version": "0.34.0",
+  "definition": "A Skill is a versioned workflow contract containing bounded prompt templates and ordered instruction or capability steps.",
+  "permission_model": {
+    "skill_is_permission_principal": false,
+    "definition_write_gate": "pending_change",
+    "binding_write_gate": "pending_change",
+    "space_inheritance": "none",
+    "step_revalidation": [
+      "registry_enabled",
+      "same_space_binding_enabled",
+      "turn_selected",
+      "model_allowed_tools"
+    ]
+  },
+  "execution_model": {
+    "mode": "contract_only",
+    "tool_execution_count": 0,
+    "step_invocations_created": 0,
+    "arbitrary_command_execution": false,
+    "future_execution_requirement": "Every later capability call must independently revalidate current authorization."
+  },
+  "context_model": {
+    "result_type": "capability_context_result",
+    "initial_status": "available",
+    "auto_granted": false,
+    "explicit_result_selection_required": true,
+    "content_label": "Skill workflow contract (not tool output; no step was executed)."
+  },
+  "tables": [
+    "skill_definitions",
+    "skill_versions",
+    "space_skill_bindings",
+    "skill_runs"
+  ],
+  "api": [
+    "GET /api/skills/definitions",
+    "GET /api/skills/definitions/{skill_key}",
+    "POST /api/skills/definitions",
+    "POST /api/skills/definitions/{skill_key}/versions",
+    "GET /api/skills/spaces/{space_id}/bindings",
+    "POST /api/skills/spaces/{space_id}/bindings",
+    "DELETE /api/skills/spaces/{space_id}/bindings/{skill_key}",
+    "POST /api/skills/runs/prepare",
+    "GET /api/skills/runs/{run_id}"
+  ],
+  "explicitly_out_of_scope": [
+    "final_frontend",
+    "visual_design",
+    "complete_interaction",
+    "tui_appearance",
+    "concrete_room",
+    "ai_sandbox_game_room",
+    "real_skill_step_execution"
+  ]
+}

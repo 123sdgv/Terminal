@@ -19,7 +19,7 @@ from private_ai_terminal.services.model_instance_service import ModelInstanceSer
 from private_ai_terminal.services.pending_change_service import PendingChangeService
 from private_ai_terminal.services.space_service import SpaceService
 
-LATEST_M15 = "20260629_0022_m29_mcp_compat"
+LATEST_M15 = "20260801_0039_v42_worldbook_contracts"
 
 
 def make_settings(tmp_path: Path) -> Settings:

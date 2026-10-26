@@ -4,19 +4,24 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
-    <title>Private AI Terminal</title>
+    <title>Private AI Terminal · Local Command Center</title>
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
     <a class="skip-link" href="#message-input">跳到输入框</a>
-    <div id="app" class="app-shell" data-loading="true" data-frontend-version="rewrite-stage2">
+    <div id="app" class="app-shell" data-loading="true" data-frontend-version="rewrite-stage2" data-product-stage="gui-final01" data-theme="system">
       <aside id="sidebar" class="sidebar" aria-label="左侧导航">
         <div class="sidebar-head">
+          <div class="brand-lockup" aria-label="Private AI Terminal">
+            <span class="brand-mark" aria-hidden="true">P</span>
+            <span class="brand-copy"><strong>Private AI</strong><small>LOCAL COMMAND CENTER</small></span>
+          </div>
           <button id="sidebar-toggle" class="icon-button" type="button" data-action="sidebar-toggle" aria-label="折叠侧栏" title="折叠侧栏" data-icon="panel-left"></button>
         </div>
 
         <nav class="main-nav" aria-label="主功能">
-          <button class="nav-button is-active" type="button" data-action="new-chat" data-icon="pen-line"><span>新聊天</span></button>
+          <button class="nav-button is-active" type="button" data-action="new-chat" data-nav-view="chat" data-icon="pen-line"><span>新聊天</span></button>
+          <button class="nav-button" type="button" data-action="open-terminal" data-nav-view="terminal" data-icon="code"><span>执行工作台</span><span class="nav-badge">CLI</span></button>
           <button class="nav-button" type="button" data-action="search-chat" data-icon="search"><span>搜索聊天</span></button>
           <button class="nav-button" type="button" data-action="open-settings" data-icon="settings"><span>设置</span></button>
           <button class="nav-button" type="button" data-action="open-mcp" data-icon="code"><span>MCP</span></button>
@@ -51,6 +56,12 @@
             <div id="model-menu" class="dropdown-menu model-menu" role="listbox" hidden></div>
           </div>
           <div class="topbar-actions">
+            <button id="connection-pill" class="connection-pill" type="button" data-action="open-terminal" aria-label="打开执行工作台">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="connection-label">本机后端</span>
+            </button>
+            <button class="icon-button" type="button" data-action="open-command-palette" data-icon="search" aria-label="命令面板" title="命令面板 (Ctrl+K)"></button>
+            <button class="icon-button" type="button" data-action="toggle-theme" data-icon="sliders" aria-label="切换外观" title="切换外观"></button>
             <button class="icon-button" type="button" data-action="open-bridge" data-icon="link" aria-label="连接桥" title="连接桥"></button>
             <button class="icon-button" type="button" data-action="open-notebook" data-icon="notebook" aria-label="Notebook" title="Notebook"></button>
             <button id="canvas-toggle-button" class="icon-button" type="button" data-action="open-canvas" data-icon="check" aria-label="Canvas" title="Canvas"></button>
@@ -84,6 +95,168 @@
             </div>
             <div id="project-source-panel" class="project-panel" hidden>
               <div id="project-file-list" class="data-list"></div>
+            </div>
+          </section>
+
+          <section id="terminal-view" class="terminal-view" aria-label="受控执行工作台" hidden>
+            <header class="terminal-hero">
+              <div>
+                <p class="eyebrow">CONTROLLED LOCAL RUNTIME</p>
+                <h1>执行工作台</h1>
+                <p class="terminal-subtitle">通过后端权限、作用域清单和 Pending Change 安全地驱动 Windows ↔ WSL CLI。</p>
+              </div>
+              <div class="terminal-hero-actions">
+                <button class="soft-button" type="button" data-terminal-action="refresh" data-icon="refresh">刷新状态</button>
+                <button class="primary-button" type="button" data-terminal-action="doctor" data-icon="check">运行 Doctor</button>
+              </div>
+            </header>
+
+            <div class="terminal-status-grid" aria-live="polite">
+              <article class="status-card" data-status-card="backend">
+                <span class="status-card-icon" data-icon="link"></span>
+                <div><small>BACKEND</small><strong id="terminal-backend-status">已连接</strong><span id="terminal-backend-detail">可信本地会话</span></div>
+              </article>
+              <article class="status-card" data-status-card="doctor">
+                <span class="status-card-icon" data-icon="sliders"></span>
+                <div><small>DOCTOR</small><strong id="terminal-doctor-status">尚未检查</strong><span id="terminal-doctor-detail">只读诊断</span></div>
+              </article>
+              <article class="status-card" data-status-card="readiness">
+                <span class="status-card-icon" data-icon="check"></span>
+                <div><small>READINESS</small><strong id="terminal-readiness-status">尚未证明</strong><span id="terminal-readiness-detail">不授予权限</span></div>
+              </article>
+              <article class="status-card" data-status-card="scope">
+                <span class="status-card-icon" data-icon="archive"></span>
+                <div><small>SCOPE</small><strong id="terminal-scope-status">Root</strong><span id="terminal-scope-detail">后端拥有作用域</span></div>
+              </article>
+            </div>
+
+            <div class="terminal-grid">
+              <aside class="terminal-panel terminal-config-panel">
+                <div class="panel-heading">
+                  <div><p class="eyebrow">01 · BIND</p><h2>工作区与运行时</h2></div>
+                  <span id="terminal-session-badge" class="state-badge neutral">NO SESSION</span>
+                </div>
+                <label class="field-label" for="terminal-workspace">授权工作区</label>
+                <div class="field-with-action">
+                  <input id="terminal-workspace" type="text" spellcheck="false" placeholder="D:\projects\my-workspace" autocomplete="off" />
+                  <button class="tiny-icon-button" type="button" data-terminal-action="doctor" data-icon="refresh" aria-label="检查工作区"></button>
+                </div>
+                <p class="field-help">路径只发送到本机后端；前端不读取文件系统。</p>
+
+                <div class="field-row">
+                  <label>运行时
+                    <select id="terminal-runtime-kind">
+                      <option value="acp_sidecar">ACP Sidecar</option>
+                      <option value="fake">安全模拟</option>
+                    </select>
+                  </label>
+                  <label>最大条目
+                    <input id="terminal-max-entries" type="number" min="1" max="5000" value="200" />
+                  </label>
+                </div>
+
+                <div class="button-stack">
+                  <button class="soft-button" type="button" data-terminal-action="readiness" data-icon="check">生成 Readiness 证明</button>
+                  <button class="soft-button" type="button" data-terminal-action="load-history" data-icon="clock">载入会话与任务</button>
+                </div>
+
+                <div class="terminal-history">
+                  <div class="mini-heading"><span>最近会话</span><span id="terminal-session-count">0</span></div>
+                  <div id="terminal-session-list" class="compact-list"><div class="empty-compact">暂无会话</div></div>
+                  <div class="mini-heading"><span>最近任务</span><span id="terminal-task-count">0</span></div>
+                  <div id="terminal-task-list" class="compact-list"><div class="empty-compact">暂无任务</div></div>
+                </div>
+              </aside>
+
+              <main class="terminal-panel terminal-action-panel">
+                <div class="panel-heading">
+                  <div><p class="eyebrow">02 · EXECUTE</p><h2>结构化动作</h2></div>
+                  <span id="terminal-run-badge" class="state-badge neutral">IDLE</span>
+                </div>
+
+                <div class="action-segmented" role="radiogroup" aria-label="选择动作">
+                  <button type="button" class="is-active" data-terminal-action-choice="describe">Describe</button>
+                  <button type="button" data-terminal-action-choice="list_workspace">List</button>
+                  <button type="button" data-terminal-action-choice="read_file">Read</button>
+                  <button type="button" data-terminal-action-choice="propose_patch">Patch</button>
+                  <button type="button" data-terminal-action-choice="long_running">Long</button>
+                </div>
+
+                <label class="field-label" for="terminal-task-summary">任务说明</label>
+                <textarea id="terminal-task-summary" class="terminal-task-input" rows="3" placeholder="描述需要后端执行的受控任务。"></textarea>
+
+                <div id="terminal-path-fields" class="terminal-conditional-fields" hidden>
+                  <label class="field-label" for="terminal-relative-path">相对路径</label>
+                  <input id="terminal-relative-path" type="text" spellcheck="false" placeholder="src/example.py" />
+                </div>
+
+                <div id="terminal-patch-fields" class="terminal-conditional-fields" hidden>
+                  <label class="field-label" for="terminal-unified-diff">Unified Diff</label>
+                  <textarea id="terminal-unified-diff" class="code-input" rows="8" spellcheck="false" placeholder="--- a/file.txt&#10;+++ b/file.txt&#10;@@ ..."></textarea>
+                </div>
+
+                <div class="terminal-action-footer">
+                  <div class="authority-note">
+                    <span data-icon="check"></span>
+                    <span>Reflection 只提供约束；权限、范围与写入决定始终由后端拥有。</span>
+                  </div>
+                  <div class="button-row">
+                    <button id="terminal-cancel-button" class="soft-button" type="button" data-terminal-action="cancel" disabled>取消运行</button>
+                    <button id="terminal-run-button" class="primary-button" type="button" data-terminal-action="run" data-icon="audio-lines">创建受控任务</button>
+                  </div>
+                </div>
+
+                <section class="event-console" aria-label="有序运行事件">
+                  <div class="event-console-head">
+                    <div><span class="console-light red"></span><span class="console-light amber"></span><span class="console-light green"></span></div>
+                    <span id="terminal-event-caption">EVENT STREAM · WAITING</span>
+                    <button class="tiny-icon-button" type="button" data-terminal-action="refresh-active" data-icon="refresh" aria-label="刷新当前任务"></button>
+                  </div>
+                  <div id="terminal-event-list" class="event-list">
+                    <div class="event-empty"><span class="terminal-prompt">›</span> 选择工作区并创建结构化动作。</div>
+                  </div>
+                </section>
+              </main>
+
+              <aside class="terminal-panel terminal-review-panel">
+                <div class="panel-heading">
+                  <div><p class="eyebrow">03 · REVIEW</p><h2>权限与变更</h2></div>
+                  <span id="terminal-change-badge" class="state-badge neutral">NO CHANGE</span>
+                </div>
+
+                <section class="review-block">
+                  <div class="mini-heading"><span>作用域清单</span><span id="terminal-manifest-hash">—</span></div>
+                  <div id="terminal-scope-card" class="scope-card">
+                    <strong>Root scope</strong>
+                    <span>等待后端上下文。</span>
+                  </div>
+                </section>
+
+                <section class="review-block">
+                  <div class="mini-heading"><span>Reflection preflight</span><span id="terminal-reflection-count">0</span></div>
+                  <div id="terminal-reflection-summary" class="reflection-summary">只显示已批准 lesson 的标识和约束摘要，不显示敏感证据。</div>
+                </section>
+
+                <section class="review-block">
+                  <div class="mini-heading"><span>Change Set</span><span id="terminal-change-status">—</span></div>
+                  <div id="terminal-change-files" class="change-file-list"><div class="empty-compact">当前任务没有变更提案</div></div>
+                  <div class="review-actions">
+                    <button id="terminal-confirm-task" class="soft-button" type="button" data-terminal-action="confirm-task" disabled>确认任务</button>
+                    <button id="terminal-review-change" class="soft-button" type="button" data-terminal-action="review-change" disabled>批准所选文件</button>
+                    <button id="terminal-apply-change" class="primary-button" type="button" data-terminal-action="apply-change" disabled>应用变更</button>
+                    <button id="terminal-reject-change" class="danger-button" type="button" data-terminal-action="reject-change" disabled>拒绝</button>
+                  </div>
+                </section>
+
+                <section class="review-block result-context-block">
+                  <div class="mini-heading"><span>结果进入对话</span><span id="terminal-result-context-status">blocked</span></div>
+                  <p>CLI 结果不会自动进入模型上下文。</p>
+                  <div class="button-row">
+                    <button id="terminal-grant-result" class="soft-button" type="button" data-terminal-action="grant-result" disabled>显式授权</button>
+                    <button id="terminal-revoke-result" class="soft-button" type="button" data-terminal-action="revoke-result" disabled>撤销</button>
+                  </div>
+                </section>
+              </aside>
             </div>
           </section>
         </section>
@@ -186,6 +359,20 @@
       <form id="dynamic-form" class="dynamic-form"></form>
     </section>
 
+
+    <section id="command-palette" class="modal command-palette" role="dialog" aria-modal="true" aria-labelledby="command-palette-title" hidden>
+      <header class="command-palette-head">
+        <span data-icon="search"></span>
+        <input id="command-palette-input" type="search" autocomplete="off" placeholder="搜索动作…" aria-label="搜索动作" />
+        <kbd>Esc</kbd>
+      </header>
+      <div id="command-palette-list" class="command-palette-list">
+        <button type="button" data-action="new-chat"><span data-icon="pen-line"></span><span><strong>新聊天</strong><small>创建新的本地对话</small></span><kbd>N</kbd></button>
+        <button type="button" data-action="open-terminal"><span data-icon="code"></span><span><strong>执行工作台</strong><small>Doctor、CLI、Change Set</small></span><kbd>T</kbd></button>
+        <button type="button" data-action="open-settings"><span data-icon="settings"></span><span><strong>设置</strong><small>模型、记忆、数据与备份</small></span><kbd>S</kbd></button>
+        <button type="button" data-action="open-notebook"><span data-icon="notebook"></span><span><strong>Private Notebook</strong><small>打开受保护笔记空间</small></span><kbd>B</kbd></button>
+      </div>
+    </section>
 
     <aside id="bulk-panel" class="bulk-panel" aria-label="批量操作" hidden>
       <div class="bulk-panel-head"><span data-icon="list"></span><strong id="bulk-count">已选 0/0</strong></div>

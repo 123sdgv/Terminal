@@ -216,6 +216,34 @@ class MediaAssetRepository:
         ).fetchall()
         return [self._row_to_dict(row) for row in rows]
 
+    def update_storage(
+        self,
+        asset_id: str,
+        *,
+        mime_type: str,
+        size_bytes: int,
+        checksum_sha256: str,
+        storage_ref: str,
+        storage_status: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        ensure_json_serializable(metadata or {})
+        current = self.require(asset_id)
+        merged_metadata = {**dict(current.get("metadata") or {}), **dict(metadata or {})}
+        self._connection.execute(
+            """
+            UPDATE media_assets
+            SET mime_type = ?, size_bytes = ?, checksum_sha256 = ?, storage_ref = ?,
+                storage_status = ?, metadata_json = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                mime_type, max(0, int(size_bytes)), checksum_sha256, storage_ref, storage_status,
+                to_json_text(merged_metadata), utc_now(), asset_id,
+            ),
+        )
+        return self.require(asset_id)
+
     def set_context_enabled(self, asset_id: str, *, context_enabled: bool) -> dict[str, Any]:
         self._connection.execute(
             "UPDATE media_assets SET context_enabled = ?, updated_at = ? WHERE id = ?",
@@ -248,6 +276,17 @@ class MediaTaskRepository:
         result: dict[str, Any] | None = None,
         requires_confirmation: bool = True,
         metadata: dict[str, Any] | None = None,
+        execution_mode: str = "legacy_untrusted",
+        provider_name: str = "manual",
+        space_id: str | None = None,
+        turn_id: str | None = None,
+        model_instance_id: str | None = None,
+        capability_invocation_id: str | None = None,
+        capability_context_result_id: str | None = None,
+        provider_request_hash: str | None = None,
+        provider_response_hash: str | None = None,
+        provider_started_at: str | None = None,
+        provider_finished_at: str | None = None,
     ) -> dict[str, Any]:
         ensure_json_serializable(result or {})
         ensure_json_serializable(metadata or {})
@@ -258,9 +297,13 @@ class MediaTaskRepository:
             INSERT INTO media_tasks(
                 id, project_id, conversation_id, task_kind, provider_config_id, input_asset_id, output_asset_id,
                 prompt_text, status, requires_confirmation, confirmed_by_user, result_text, result_json,
-                confirmed_at, finished_at, created_at, updated_at, metadata_json
+                confirmed_at, finished_at, created_at, updated_at, metadata_json,
+                execution_mode, provider_name, space_id, turn_id, model_instance_id,
+                capability_invocation_id, capability_context_result_id, provider_request_hash,
+                provider_response_hash, provider_started_at, provider_finished_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_confirmation', ?, 0, ?, ?, NULL, NULL, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_confirmation', ?, 0, ?, ?, NULL, NULL, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task_id,
@@ -277,6 +320,17 @@ class MediaTaskRepository:
                 now,
                 now,
                 to_json_text(metadata or {}),
+                execution_mode,
+                provider_name,
+                space_id,
+                turn_id,
+                model_instance_id,
+                capability_invocation_id,
+                capability_context_result_id,
+                provider_request_hash,
+                provider_response_hash,
+                provider_started_at,
+                provider_finished_at,
             ),
         )
         return self.require(task_id)
@@ -326,6 +380,13 @@ class MediaTaskRepository:
             [*params, max(1, min(limit, 500)), max(0, offset)],
         ).fetchall()
         return [self._row_to_dict(row) for row in rows]
+
+    def attach_capability_result(self, task_id: str, *, result_id: str) -> dict[str, Any]:
+        self._connection.execute(
+            "UPDATE media_tasks SET capability_context_result_id = ?, updated_at = ? WHERE id = ?",
+            (result_id, utc_now(), task_id),
+        )
+        return self.require(task_id)
 
     def confirm(self, task_id: str, *, status: str = "succeeded") -> dict[str, Any]:
         now = utc_now()

@@ -5,10 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from private_ai_terminal.api.config import Settings
+from private_ai_terminal.api.request_context import get_request_context
 from private_ai_terminal.services.reference_bridge_service import ReferenceBridgeService
+from private_ai_terminal.domain.errors import AppError
 
 router = APIRouter(prefix="/api/reference-bridges", tags=["reference-bridges"])
 
@@ -28,35 +30,34 @@ class ReferenceBridgeCreatePayload(BaseModel):
     expires_at: str | None = None
     auto_update: bool = False
     writeback_policy: str = "suggest_only"
-    actor_type: str = "user"
-    actor_id: str | None = None
     model_instance_id: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class ReferenceBridgeRevokePayload(BaseModel):
-    actor_type: str = "user"
-    actor_id: str | None = None
     reason: str = ""
 
 
 class ReferenceBridgeExpandPayload(BaseModel):
-    actor_type: str = "user"
-    actor_id: str | None = None
     model_instance_id: str | None = None
 
 
 class ReferenceBridgeWritebackPayload(BaseModel):
     suggestion: dict[str, Any] = Field(default_factory=dict)
-    actor_type: str = "user"
-    actor_id: str | None = None
     model_instance_id: str | None = None
 
 
 class ReferenceBridgeRefreshPayload(BaseModel):
-    actor_type: str = "system"
-    actor_id: str | None = None
+    model_config = ConfigDict(extra="ignore")
 
+
+
+def _legacy_public_api_disabled() -> None:
+    raise AppError(
+        "PTA-BRIDGE_V42_LEGACY-0410",
+        "Legacy Reference Bridge HTTP routes are disabled. Use /api/reference-bridge selection sessions.",
+        410,
+    )
 
 def get_settings(request: Request) -> Settings:
     return request.app.state.settings
@@ -64,6 +65,7 @@ def get_settings(request: Request) -> Settings:
 
 @router.post("")
 def create_reference_bridge(payload: ReferenceBridgeCreatePayload, request: Request) -> dict[str, Any]:
+    _legacy_public_api_disabled()
     return ReferenceBridgeService(get_settings(request)).create_bridge(
         source_type=payload.source_type,
         source_id=payload.source_id,
@@ -79,8 +81,8 @@ def create_reference_bridge(payload: ReferenceBridgeCreatePayload, request: Requ
         expires_at=payload.expires_at,
         auto_update=payload.auto_update,
         writeback_policy=payload.writeback_policy,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         model_instance_id=payload.model_instance_id,
         metadata=payload.metadata,
         request_id=str(request.state.request_id),
@@ -99,6 +101,7 @@ def list_reference_bridges(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
+    _legacy_public_api_disabled()
     return ReferenceBridgeService(get_settings(request)).list_bridges(
         source_type=source_type,
         source_id=source_id,
@@ -113,15 +116,17 @@ def list_reference_bridges(
 
 @router.get("/{bridge_id}")
 def get_reference_bridge(bridge_id: str, request: Request) -> dict[str, Any]:
+    _legacy_public_api_disabled()
     return ReferenceBridgeService(get_settings(request)).get_bridge(bridge_id)
 
 
 @router.post("/{bridge_id}/revoke")
 def revoke_reference_bridge(bridge_id: str, payload: ReferenceBridgeRevokePayload, request: Request) -> dict[str, Any]:
+    _legacy_public_api_disabled()
     return ReferenceBridgeService(get_settings(request)).revoke_bridge(
         bridge_id=bridge_id,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         reason=payload.reason,
         request_id=str(request.state.request_id),
     )
@@ -129,22 +134,24 @@ def revoke_reference_bridge(bridge_id: str, payload: ReferenceBridgeRevokePayloa
 
 @router.post("/{bridge_id}/expand")
 def expand_reference_bridge(bridge_id: str, payload: ReferenceBridgeExpandPayload, request: Request) -> dict[str, Any]:
+    _legacy_public_api_disabled()
     return ReferenceBridgeService(get_settings(request)).expand_bridge(
         bridge_id=bridge_id,
         model_instance_id=payload.model_instance_id,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         request_id=str(request.state.request_id),
     )
 
 
 @router.post("/{bridge_id}/writeback-suggest")
 def writeback_suggest_reference_bridge(bridge_id: str, payload: ReferenceBridgeWritebackPayload, request: Request) -> dict[str, Any]:
+    _legacy_public_api_disabled()
     return ReferenceBridgeService(get_settings(request)).writeback_suggest(
         bridge_id=bridge_id,
         suggestion=payload.suggestion,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         model_instance_id=payload.model_instance_id,
         request_id=str(request.state.request_id),
     )
@@ -152,9 +159,10 @@ def writeback_suggest_reference_bridge(bridge_id: str, payload: ReferenceBridgeW
 
 @router.post("/{bridge_id}/refresh-snapshot")
 def refresh_reference_bridge_snapshot(bridge_id: str, payload: ReferenceBridgeRefreshPayload, request: Request) -> dict[str, Any]:
+    _legacy_public_api_disabled()
     return ReferenceBridgeService(get_settings(request)).refresh_snapshot(
         bridge_id=bridge_id,
-        actor_type=payload.actor_type,
-        actor_id=payload.actor_id,
+        actor_type=get_request_context(request).actor_type,
+        actor_id=get_request_context(request).actor_id,
         request_id=str(request.state.request_id),
     )

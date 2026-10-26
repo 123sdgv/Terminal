@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Header, Query, Request
 from pydantic import BaseModel, Field
 
 from private_ai_terminal.api.config import Settings
+from private_ai_terminal.api.request_context import get_request_context
 from private_ai_terminal.services.external_api_config_service import ExternalApiConfigService
 from private_ai_terminal.services.external_output_service import ExternalOutputService
 
@@ -90,55 +91,89 @@ def list_external_api_configs(
         include_disabled=include_disabled,
         system_identity_type=system_identity_type,
         scope_type=scope_type,
+        request_context=get_request_context(request),
     )
 
 
 @router.post("/api/external-api-configs")
-def create_external_api_config(payload: ExternalApiConfigCreateRequest, request: Request) -> dict[str, Any]:
-    result = ExternalApiConfigService(get_settings(request)).propose_create_config(
-        payload=payload.model_dump(),
+def create_external_api_config(
+    payload: ExternalApiConfigCreateRequest,
+    request: Request,
+    idempotency_key: str = Header(alias="X-Idempotency-Key", min_length=1, max_length=200),
+) -> dict[str, Any]:
+    return ExternalApiConfigService(get_settings(request)).propose_create_config(
+        payload=payload.model_dump(exclude={"idempotency_key"}),
+        idempotency_key=idempotency_key,
+        request_context=get_request_context(request),
         request_id=str(request.state.request_id),
     )
-    return result
 
 
 @router.get("/api/external-api-configs/{config_id}")
 def get_external_api_config(config_id: str, request: Request) -> dict[str, Any]:
-    return ExternalApiConfigService(get_settings(request)).get_config(config_id)
+    return ExternalApiConfigService(get_settings(request)).get_config(
+        config_id, request_context=get_request_context(request), mutation=False
+    )
 
 
 @router.patch("/api/external-api-configs/{config_id}")
-def update_external_api_config(config_id: str, payload: ExternalApiConfigPatchRequest, request: Request) -> dict[str, Any]:
+def update_external_api_config(
+    config_id: str,
+    payload: ExternalApiConfigPatchRequest,
+    request: Request,
+    idempotency_key: str = Header(alias="X-Idempotency-Key", min_length=1, max_length=200),
+) -> dict[str, Any]:
     return ExternalApiConfigService(get_settings(request)).propose_update_config(
         config_id=config_id,
-        patch=payload.model_dump(exclude_unset=True),
+        patch=payload.model_dump(exclude_unset=True, exclude={"idempotency_key"}),
+        idempotency_key=idempotency_key,
+        request_context=get_request_context(request),
         request_id=str(request.state.request_id),
     )
 
 
 @router.patch("/api/external-api-configs/{config_id}/enable")
-def enable_external_api_config(config_id: str, request: Request) -> dict[str, Any]:
+def enable_external_api_config(
+    config_id: str,
+    request: Request,
+    idempotency_key: str = Header(alias="X-Idempotency-Key", min_length=1, max_length=200),
+) -> dict[str, Any]:
     return ExternalApiConfigService(get_settings(request)).propose_enabled(
         config_id=config_id,
         enabled=True,
+        idempotency_key=idempotency_key,
+        request_context=get_request_context(request),
         request_id=str(request.state.request_id),
     )
 
 
 @router.patch("/api/external-api-configs/{config_id}/disable")
-def disable_external_api_config(config_id: str, request: Request) -> dict[str, Any]:
+def disable_external_api_config(
+    config_id: str,
+    request: Request,
+    idempotency_key: str = Header(alias="X-Idempotency-Key", min_length=1, max_length=200),
+) -> dict[str, Any]:
     return ExternalApiConfigService(get_settings(request)).propose_enabled(
         config_id=config_id,
         enabled=False,
+        idempotency_key=idempotency_key,
+        request_context=get_request_context(request),
         request_id=str(request.state.request_id),
     )
 
 
 @router.patch("/api/external-api-configs/{config_id}/enabled")
-def set_external_api_config_enabled(config_id: str, payload: ExternalEnabledRequest, request: Request) -> dict[str, Any]:
+def set_external_api_config_enabled(
+    config_id: str,
+    payload: ExternalEnabledRequest,
+    request: Request,
+    idempotency_key: str = Header(alias="X-Idempotency-Key", min_length=1, max_length=200),
+) -> dict[str, Any]:
     return ExternalApiConfigService(get_settings(request)).propose_enabled(
         config_id=config_id,
         enabled=payload.enabled,
+        idempotency_key=idempotency_key,
+        request_context=get_request_context(request),
         request_id=str(request.state.request_id),
     )
 
@@ -148,6 +183,7 @@ def test_external_api_config_connection(config_id: str, request: Request) -> dic
     return ExternalApiConfigService(get_settings(request)).test_connection(
         config_id=config_id,
         request_id=str(request.state.request_id),
+        request_context=get_request_context(request),
     )
 
 
@@ -163,6 +199,7 @@ def record_external_model_output(payload: ExternalOutputRecordRequest, request: 
         output_kind=payload.output_kind,
         raw_output_snapshot=payload.raw_output_snapshot,
         request_id=str(request.state.request_id),
+        request_context=get_request_context(request),
     )
     return {"external_model_output": output}
 
@@ -175,4 +212,5 @@ def suggest_external_model_output_export(output_id: str, payload: ExternalOutput
         source_core_ai_type=payload.source_core_ai_type,
         target_core_ai_type=payload.target_core_ai_type,
         request_id=str(request.state.request_id),
+        request_context=get_request_context(request),
     )

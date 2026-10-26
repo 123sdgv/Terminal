@@ -12,7 +12,7 @@
     "python scripts/db_manage.py backup",
     "python scripts/db_manage.py restore-test"
   ],
-  "database_migration": "20260629_0022_m29_mcp_compat",
+  "database_migration": "20260801_0039_v42_worldbook_contracts",
   "error_code_pattern": "^PTA-[A-Z_]+-[0-9]{4}$",
   "forbidden_external_reads": [
     "public_core_long_term_memory",
@@ -115,8 +115,8 @@
   "m03_tables": [
     "spaces"
   ],
-  "module_id": "M16",
-  "module_name": "Compression Worker",
+  "module_id": "V42-BE-SANDBOX-01-R1",
+  "module_name": "Trusted constrained Python sandbox and immutable execution plan",
   "permission_decisions": [
     "allow",
     "confirm",
@@ -129,13 +129,15 @@
     "System Identity Type",
     "Core AI Binding",
     "Runtime Role",
+    "System Protocol",
     "Space",
     "Object",
     "Memory Card",
     "Private Notebook",
     "Reference Bridge",
     "Context Build Record",
-    "Pending Change"
+    "Pending Change",
+    "Worldbook Entry"
   ],
   "required_write_gate": "pending_change",
   "schema_version": "architecture-contract/v1",
@@ -177,5 +179,30 @@
     "compression_worker",
     "tool_model",
     "none"
-  ]
+  ],
+  "tui_manifest_policy_version": "v42-tui01-v1",
+  "grok_build_attestation_policy_version": "v42-grok01-v1",
+  "grok_build_expected_source_rev": "c5c4ce03436b4bb2cec43d3feaa27dee0109bf37",
+  "grok_build_expected_binary_sha256": "b641bf6397db1a89064b1e4814a17134f874e9b4598f431ef288a2b5b8e3841c",
+  "worldbook_owner_types": [
+    "room",
+    "project",
+    "object"
+  ],
+  "worldbook_matching_rule": "unicode_casefold_substring",
+  "worldbook_formal_write_gate": "pending_change",
+  "worldbook_context_source": "worldbook",
+  "worldbook_root_inheritance": false,
+  "system_protocol_policy_version": "v42-prompt01-v1",
+  "system_protocol_authority_grant": false,
+  "system_protocol_context_source": "system_identity",
+  "system_prompt_purpose": "system_task_guidance",
+  "system_prompt_room_inheritance": false,
+  "system_prompt_versions_immutable": true,
+  "system_protocol_capability_resolution": "same_space_same_turn_fail_closed",
+  "sandbox_policy_version": "v42-sandbox01-v1",
+  "sandbox_authority_grant": false,
+  "sandbox_network_allowed": false,
+  "sandbox_host_path_access_allowed": false,
+  "sandbox_context_gate": "unified_receipt_explicit_grant_context_builder_selection"
 }

@@ -37,22 +37,36 @@ def create_core(settings: Settings) -> dict:
     )
 
 
+
+def propose_confirm_apply(client: TestClient, method: str, path: str, *, key: str, json: dict | None = None) -> dict:
+    response = client.request(method, path, json=json, headers={"X-Idempotency-Key": key})
+    assert response.status_code == 200, response.text
+    pending_id = response.json()["pending_change"]["id"]
+    assert client.post(f"/api/pending-changes/{pending_id}/confirm", json={}).status_code == 200
+    applied = client.post(f"/api/pending-changes/{pending_id}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    return applied.json()["pending_change"]["apply_result"]
+
+
+def create_project_via_permission(client: TestClient, payload: dict, key: str) -> dict:
+    return propose_confirm_apply(client, "POST", "/api/projects", key=key, json=payload)
+
 def test_m25_project_file_and_canvas_crud(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
 
-    created = client.post(
-        "/api/projects",
-        json={
+    created = create_project_via_permission(
+        client,
+        {
             "name": "M25 Project",
             "description": "文件与 Canvas 后端测试",
             "tool_settings": {"sandbox": False, "file_library": True},
         },
+        "m25-project-create-v1",
     )
-    assert created.status_code == 200
-    project = created.json()["project"]
+    project = created["project"]
     assert project["tool_settings"]["file_library"] is True
-    assert created.json()["canvas_state"]["owner_type"] == "project"
+    assert created["canvas_state"]["owner_type"] == "project"
 
     file_response = client.post(
         "/api/project-files",
@@ -106,7 +120,7 @@ def test_m25_context_builder_records_project_files_without_raw_binary(tmp_path: 
     conversation = ConversationService(settings).create_conversation(space_id="space-app-room-area", title="project file context")
     ConversationService(settings).add_message(conversation_id=conversation["id"], role="user", content="读取 Project 文件摘要。")
     client = TestClient(create_app(settings))
-    project = client.post("/api/projects", json={"name": "CTX Project"}).json()["project"]
+    project = create_project_via_permission(client, {"name": "CTX Project"}, "m25-project-ctx-v1")["project"]
     client.post(
         f"/api/projects/{project['id']}/conversation-links",
         json={"conversation_id": conversation["id"]},
@@ -152,8 +166,8 @@ def test_m25_context_builder_records_project_files_without_raw_binary(tmp_path: 
 def test_m25_project_links_update_and_archive_for_v15_frontend(tmp_path: Path) -> None:
     settings = upgrade(tmp_path)
     client = TestClient(create_app(settings))
-    first = client.post("/api/projects", json={"name": "First", "description": "old prompt"}).json()["project"]
-    second = client.post("/api/projects", json={"name": "Second"}).json()["project"]
+    first = create_project_via_permission(client, {"name": "First", "description": "old prompt"}, "m25-project-first-v1")["project"]
+    second = create_project_via_permission(client, {"name": "Second"}, "m25-project-second-v1")["project"]
     conversation = ConversationService(settings).create_conversation(space_id="space-app-room-area", title="linked chat")
 
     linked = client.post(f"/api/projects/{first['id']}/conversation-links", json={"conversation_id": conversation["id"]})
@@ -169,14 +183,17 @@ def test_m25_project_links_update_and_archive_for_v15_frontend(tmp_path: Path) -
     assert client.get(f"/api/projects/{first['id']}/conversation-links").json()["conversations"] == []
     assert client.get(f"/api/projects/{second['id']}/conversation-links").json()["conversations"][0]["link"]["project_id"] == second["id"]
 
-    renamed = client.patch(f"/api/projects/{second['id']}", json={"name": "Second Renamed", "description": "new prompt"})
-    assert renamed.status_code == 200
-    assert renamed.json()["project"]["name"] == "Second Renamed"
-    assert renamed.json()["project"]["description"] == "new prompt"
+    renamed = propose_confirm_apply(
+        client, "PATCH", f"/api/projects/{second['id']}", key="m25-project-rename-v1",
+        json={"name": "Second Renamed", "description": "new prompt"},
+    )["project"]
+    assert renamed["name"] == "Second Renamed"
+    assert renamed["description"] == "new prompt"
 
-    archived = client.delete(f"/api/projects/{second['id']}")
-    assert archived.status_code == 200
-    assert archived.json()["project"]["status"] == "deleted_soft"
+    archived = propose_confirm_apply(
+        client, "DELETE", f"/api/projects/{second['id']}", key="m25-project-archive-v1", json=None,
+    )["project"]
+    assert archived["status"] == "deleted_soft"
 
 
 def test_m25_shell_and_health_expose_project_file_canvas_status(tmp_path: Path) -> None:

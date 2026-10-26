@@ -1,0 +1,29 @@
+{
+  "schema_version": "v42.tui.scope_manifest.v1",
+  "module_id": "V42-BE-TUI-01-R1",
+  "backend_version": "0.35.0",
+  "database_migration": "N/A-TUI01-SCHEMA-UNCHANGED-0038",
+  "manifest_policy_version": "v42-tui01-v1",
+  "runtime_protocol": "pta.cli.v1",
+  "profiles": {
+    "root_chat": "root_tui",
+    "room": "room_tui_restricted",
+    "project": "project_tui_restricted"
+  },
+  "invariants": [
+    "The same CLI/TUI runtime receives a different backend-owned manifest for Root, Room, and Project scopes.",
+    "Public CLI payloads cannot forge the backend-owned TUI contract, policy version, or manifest hash.",
+    "The frozen manifest is verified immediately before every runtime start.",
+    "A manifest is not an authority grant and cannot bypass Permission Kernel, Context Builder, Pending Change, or audit logs.",
+    "TUI-01 permits workspace list, read, and patch proposal only; direct writes and arbitrary commands remain disabled.",
+    "Room and Project profiles explicitly deny Root governance, other-Room reads, global MCP/Skill configuration, system settings writes, and external paths.",
+    "No final TUI appearance, concrete Room, or AI sandbox game Room is implemented."
+  ],
+  "formal_write_mode": "change_set_then_pending_change",
+  "result_context_requires_explicit_grant": true,
+  "authority_grant": false,
+  "command_execution_enabled": false,
+  "direct_workspace_write_enabled": false,
+  "final_tui_appearance": false,
+  "concrete_room": false
+}

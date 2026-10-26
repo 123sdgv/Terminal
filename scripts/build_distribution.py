@@ -1,0 +1,17 @@
+"""Build the Windows offline release package from a verified source checkout."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from private_ai_terminal.distribution.launcher import main
+
+
+if __name__ == "__main__":
+    sys.exit(main(["--project-root", str(ROOT), "build-release", *sys.argv[1:]]))

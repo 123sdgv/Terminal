@@ -21,10 +21,12 @@ STANDARD_SOURCES = (
     "web_search",
     "media_assets",
     "mcp_tool_results",
+    "cli_tool_results",
     "state_digest",
     "corridor_notes",
+    "worldbook",
 )
-IMPLEMENTED_SOURCES = {"system_identity", "messages", "space_memory", "object_memory", "public_core_memory", "private_notebook", "reference_bridge", "compression_layer", "model_switch_summary", "project_files", "python_sandbox", "web_search", "media_assets", "mcp_tool_results", "state_digest", "corridor_notes"}
+IMPLEMENTED_SOURCES = {"tool_results", "system_identity", "messages", "space_memory", "object_memory", "public_core_memory", "private_notebook", "reference_bridge", "compression_layer", "model_switch_summary", "project_files", "python_sandbox", "web_search", "media_assets", "mcp_tool_results", "cli_tool_results", "state_digest", "corridor_notes", "worldbook"}
 STRATEGIES = {"recent_n", "direct_truncate", "summary_truncate", "combined_truncate"}
 
 
@@ -37,6 +39,7 @@ class ContextBuildRequest:
     trigger_message_id: str | None = None
     space_id: str | None = None
     object_id: str | None = None
+    turn_id: str | None = None
     strategy: str = "recent_n"
     max_context_messages: int = 40
     token_budget: int | None = None

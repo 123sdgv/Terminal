@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from private_ai_terminal.api.config import Settings
+from private_ai_terminal.api.request_context import get_request_context
 from private_ai_terminal.services.policy_service import PolicyService
 
 router = APIRouter(tags=["policy"])
@@ -16,8 +17,6 @@ router = APIRouter(tags=["policy"])
 class PolicyDecisionRequest(BaseModel):
     resource_type: str
     operation: str
-    actor_type: str = "system"
-    actor_id: str | None = None
     model_instance_id: str | None = None
     system_identity_type: str | None = None
     core_ai_binding: str | None = None
@@ -38,8 +37,8 @@ def decide_policy(payload: PolicyDecisionRequest, request: Request) -> dict[str,
         "policy_decision": service.decide(
             resource_type=payload.resource_type,
             operation=payload.operation,
-            actor_type=payload.actor_type,
-            actor_id=payload.actor_id,
+            actor_type=get_request_context(request).actor_type,
+            actor_id=get_request_context(request).actor_id,
             model_instance_id=payload.model_instance_id,
             system_identity_type=payload.system_identity_type,
             core_ai_binding=payload.core_ai_binding,
