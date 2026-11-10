@@ -31,7 +31,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-private_ai_terminal = ["web/static/*.html", "web/static/*.css", "web/static/*.js", "web/static/modules/*.js"]
+private_ai_terminal = ["web/static/*.html", "web/static/*.css", "web/static/*.js", "web/static/modules/*.js", "web/lite/*.html"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

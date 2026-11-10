@@ -340,7 +340,7 @@ async function sendMessage(event) {
       content,
       max_context_messages: activeContextLimit(),
       strategy: "recent_n",
-      requested_sources: ["system_identity", "messages", "space_memory", "object_memory", "public_memory", "private_notebook", "reference_bridge", "model_switch_summary", "project_files"],
+      requested_sources: ["system_identity", "messages", "space_memory", "object_memory", "public_core_memory", "private_notebook", "reference_bridge", "model_switch_summary", "project_files"],
       required_sources: ["system_identity", "messages"],
     });
     await refreshConversations();

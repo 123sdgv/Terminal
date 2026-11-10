@@ -31,6 +31,8 @@ _PUBLIC_EXACT_PATHS = {
     "/favicon.ico",
 }
 _PUBLIC_PREFIXES = ("/static/",)
+# Pages that start a local session when opened in the browser.
+_SESSION_PAGES = {"/", "/lite"}
 
 
 def _b64encode(raw: bytes) -> str:
@@ -222,7 +224,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             except AppError:
                 invalid_cookie = True
 
-        if path == "/":
+        if path in _SESSION_PAGES:
             new_cookie = context is None
             if context is None:
                 context = self._codec.new_root_context()

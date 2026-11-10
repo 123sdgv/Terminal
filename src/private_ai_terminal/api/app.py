@@ -39,6 +39,7 @@ from private_ai_terminal.api.external_api_configs import router as external_api_
 from private_ai_terminal.api.conversations import router as conversations_router
 from private_ai_terminal.api.core_ai import router as core_ai_router
 from private_ai_terminal.api.health import router as health_router
+from private_ai_terminal.api.lite import router as lite_router
 from private_ai_terminal.api.model_instances import router as model_instances_router
 from private_ai_terminal.api.model_switch_summaries import router as model_switch_summaries_router
 from private_ai_terminal.api.memory import router as memory_router
@@ -70,6 +71,7 @@ from private_ai_terminal.cli.runtime_registry import GLOBAL_CLI_RUNTIME_REGISTRY
 from private_ai_terminal.services.cli_startup_reconciliation_service import CliStartupReconciliationService
 
 WEB_STATIC_DIR = Path(__file__).resolve().parents[1] / "web" / "static"
+WEB_LITE_DIR = Path(__file__).resolve().parents[1] / "web" / "lite"
 
 
 @asynccontextmanager
@@ -160,10 +162,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(settings_router)
     app.include_router(prompts_router)
     app.include_router(shell_router)
+    app.include_router(lite_router)
     app.mount("/static", StaticFiles(directory=WEB_STATIC_DIR), name="static")
 
     @app.get("/", include_in_schema=False)
     def index(request: Request) -> FileResponse:
         return FileResponse(WEB_STATIC_DIR / "index.html")
+
+    @app.get("/lite", include_in_schema=False)
+    def lite_index(request: Request) -> FileResponse:
+        # The simple chat page. The full workbench stays at "/".
+        return FileResponse(WEB_LITE_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app

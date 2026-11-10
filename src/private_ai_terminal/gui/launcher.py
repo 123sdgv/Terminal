@@ -37,6 +37,7 @@ def build_parser(default_host: str, default_port: int) -> argparse.ArgumentParse
     )
     parser.add_argument("--host", default=default_host, help="Loopback host only.")
     parser.add_argument("--port", type=int, default=default_port, help="Local backend port.")
+    parser.add_argument("--path", default="/", help="Page to open, for example /lite.")
     parser.add_argument("--no-browser", action="store_true", help="Do not open the system browser.")
     parser.add_argument("--access-log", action="store_true", help="Enable Uvicorn access logging.")
     return parser
@@ -67,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= args.port <= 65535:
         raise SystemExit("PTA-GUI-CONFIG-0400: GUI port must be between 1 and 65535.")
 
-    url = _browser_url(args.host, args.port)
+    url = _browser_url(args.host, args.port) + str(args.path).lstrip("/")
     if not args.no_browser:
         threading.Thread(
             target=_open_when_ready,
