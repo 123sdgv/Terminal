@@ -1,4 +1,69 @@
-# 私人 AI 终端 v4.2
+# Private AI Terminal v4.2 | 私人 AI 终端
+
+A local-first, multi-model AI workspace for Windows, with a backend-owned permission system and controlled agent execution.
+
+**Project status:** Personal research and development project · AI-assisted development · Source available · Under active validation.
+
+## Overview
+
+Private AI Terminal explores how conversational AI, persistent memory, model providers and coding agents can share a single workspace without giving every component unrestricted access to user data or the host system.
+
+The project is independently designed and maintained with AI-assisted development. The focus is on explicit architecture, reproducible behavior, permission boundaries and user-controlled changes rather than building another simple chat interface.
+
+## Key capabilities
+
+| Area | Implementation |
+| --- | --- |
+| Multi-model workspace | Explicit model identity bindings, provider adapters, model roles, conversation branches and message versions |
+| Context and memory | Centralized context construction, immutable context records, scoped memory, private notebooks, Worldbook and authorized cross-space references |
+| Controlled agent execution | ACP/stdio runtime integration, Windows-to-WSL bridge, structured workspace actions and task lifecycle management |
+| Permission and change management | Backend-owned Permission Kernel, pending approvals, change sets, per-file review, baseline hashes, snapshots, rollback and audit logs |
+| Tool integrations | MCP, search and evidence, media providers, skill contracts and restricted Python execution |
+| Local operation | FastAPI backend, SQLite migrations, browser GUI, TUI, Windows installation, diagnostics and backup/restore tooling |
+
+## Grok Build runtime integration
+
+The project includes an experimental integration boundary for a separately managed Grok Build-derived CLI engine. Grok Build is an engineering runtime dependency, not the identity or permission authority of the application.
+
+- Runtime attestation verifies the expected source revision, binary SHA-256, policy and supported structured actions.
+- Runtime readiness is checked before activation; configuration or integrity drift causes activation to be refused.
+- Workspace access and formal file changes remain subject to the application's permission and approval system.
+- The external engine is not bundled in this repository. A real runtime requires separate installation, configuration and validation, in accordance with applicable upstream terms and licensing.
+
+See the [Grok Build integration boundary](docs/cli/GROK_BUILD_FORK_BOUNDARY.md), [runtime attestation contract](docs/architecture/GROK01_RUNTIME_ATTESTATION_CONTRACT.json) and [implementation handoff](docs/session_handoffs/V42_BE_GROK01_R1.md).
+
+## Architecture
+
+```text
+Browser GUI / TUI
+        |
+Local FastAPI backend
+        |
+Context Builder + Permission Kernel
+        |
+        +-- Model provider gateway
+        +-- SQLite / scoped memory / project state
+        +-- MCP / search / media / restricted sandbox
+        +-- CLI orchestrator / controlled external runtime
+```
+
+The clients are thin interfaces. The backend owns authorization, context assembly, execution state and formal changes. Runtime diagnostics and attestation are evidence, not grants of authority.
+
+## Getting started
+
+Windows with Python 3.11 or newer and PowerShell is the documented target environment. WSL and a compatible external engine are needed only for the corresponding real CLI runtime. See the original Chinese installation instructions below and the [distribution operations guide](docs/distribution/V42_DIST01_OPERATIONS.md).
+
+Additional documentation: [Architecture and acceptance matrix](docs/architecture/acceptance_matrix.md) · [CLI operations](docs/cli/V42_CLI_FINAL01_OPERATIONS.md) · [GUI operations](docs/gui/V42_GUI_FINAL01_OPERATIONS.md) · [TUI operations](docs/tui/V42_TUI_FINAL01_OPERATIONS.md) · [Tests](tests/).
+
+## Development status and limitations
+
+The repository contains implementation code, architecture contracts, migration history and regression tests. Some capabilities remain experimental or contract-level; real external runtimes and providers require environment-specific validation. The interface is still evolving. This is not a hosted service or an independently audited security product.
+
+This is an independent project, not an official xAI product. Product and provider names identify integration targets. Third-party components remain subject to their respective licenses; no general open-source license is asserted for this repository.
+
+---
+
+## 中文安装与运维说明
 
 私人 AI 终端是仅在本机回环地址运行的个人 AI 工作台。正式产品包含图形界面、受控终端界面、
 本地持久化、上下文构建、记忆、Notebook、Worldbook、项目、能力注册、可信 Provider、MCP、
